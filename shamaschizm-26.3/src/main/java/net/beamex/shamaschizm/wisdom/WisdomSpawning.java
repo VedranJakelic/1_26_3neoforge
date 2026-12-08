@@ -29,7 +29,7 @@ public final class WisdomSpawning {
         for (var player : level.players()) {
             if (!player.isAlive() || player.isSpectator()) continue;
             double depth = Math.clamp((160 - player.getY()) / 100, 0, 1);
-            if (level.getRandom().nextDouble() > .035 + .20 * depth) continue;
+            if (level.getRandom().nextDouble() > .042 + .24 * depth) continue;
             for (int attempt = 0; attempt < 4 && attempts++ < 16; attempt++) {
                 double angle = level.getRandom().nextDouble() * Math.PI * 2, radius = 24 + level.getRandom().nextDouble() * 16;
                 Vec3 probe = player.position().add(Math.cos(angle) * radius, 4, Math.sin(angle) * radius);
@@ -60,3 +60,4 @@ public final class WisdomSpawning {
         }
     }
 }
+

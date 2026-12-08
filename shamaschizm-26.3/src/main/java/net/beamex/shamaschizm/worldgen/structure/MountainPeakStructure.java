@@ -17,7 +17,6 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.heightproviders.HeightProvider;
 import net.minecraft.world.level.levelgen.structure.Structure;
-import net.minecraft.world.level.levelgen.structure.Structure.StructureSettings;
 import net.minecraft.world.level.levelgen.structure.StructureType;
 import net.minecraft.world.level.levelgen.structure.pools.JigsawPlacement;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
@@ -177,6 +176,26 @@ public final class MountainPeakStructure extends Structure {
         }
         if (peakY - minimumAround < minRelief) return Optional.empty();
 
+        // The broad 8-block sampling above can miss a neighboring narrow peak,
+        // and equally tall summits used to both pass. Elect one winner among
+        // nearby start chunks using exact heights and a stable coordinate tie-break.
+        // This reads generator terrain only: no chunk loading or generation-order state.
+        if (!AgarthaPeakOwnership.owns(context.chunkPos().x(), context.chunkPos().z(), peakY,
+                (chunkX, chunkZ) -> {
+                    int minX = chunkX * 16, minZ = chunkZ * 16;
+                    int middleY = surfaceY(generator, context, minX + 8, minZ + 8);
+                    if (middleY < minPeakHeight || !mountain(biomeResolver, minX + 8, middleY, minZ + 8))
+                        return Integer.MIN_VALUE;
+                    int highest = middleY;
+                    for (int x = minX; x < minX + 16; x++) {
+                        for (int z = minZ; z < minZ + 16; z++) {
+                            int h = surfaceY(generator, context, x, z);
+                            if (h > highest && mountain(biomeResolver, x, h, z)) highest = h;
+                        }
+                    }
+                    return highest;
+                })) return Optional.empty();
+
         // EXACT (one-block resolution) terrain maximum under the entire
         // rotated 41x35 template footprint, plus a safety margin.
         int highestGround = peakY;
@@ -199,12 +218,12 @@ public final class MountainPeakStructure extends Structure {
         // We explicitly DISABLE heightmap reprojection so that the anchor's
         // world Y is precisely highestGround + clearance. No double offset.
         BlockPos anchor = new BlockPos(cx, anchorY, cz);
-        return JigsawPlacement.addPieces(context, startPool, startJigsawName, maxDepth,
+        return AgarthaCluster.decorate(context, JigsawPlacement.addPieces(context, startPool, startJigsawName, maxDepth,
                 anchor, useExpansionHack, Optional.empty(),
                 new JigsawStructure.MaxDistance(maxDistanceFromCenter, maxDistanceFromCenter),
                 PoolAliasLookup.create(List.of(), anchor, context.seed()),
                 JigsawStructure.DEFAULT_DIMENSION_PADDING,
-                JigsawStructure.DEFAULT_LIQUID_SETTINGS);
+                JigsawStructure.DEFAULT_LIQUID_SETTINGS));
     }
 
     private static boolean hasBetterPeak(ChunkGenerator generator, GenerationContext context,
@@ -223,3 +242,4 @@ public final class MountainPeakStructure extends Structure {
                 context.heightAccessor(), context.randomState());
     }
 }
+

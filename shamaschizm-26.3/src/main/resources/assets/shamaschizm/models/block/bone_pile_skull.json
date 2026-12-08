@@ -1,0 +1,77 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "skull": "minecraft:entity/skeleton/skeleton",
+    "particle": "shamaschizm:block/bone_pile"
+  },
+  "elements": [
+    {
+      "from": [
+        4,
+        0.7,
+        4
+      ],
+      "to": [
+        12,
+        8.7,
+        12
+      ],
+      "faces": {
+        "up": {
+          "texture": "#skull",
+          "uv": [
+            2.0,
+            0.0,
+            4.0,
+            4.0
+          ]
+        },
+        "down": {
+          "texture": "#skull",
+          "uv": [
+            4.0,
+            0.0,
+            6.0,
+            4.0
+          ]
+        },
+        "north": {
+          "texture": "#skull",
+          "uv": [
+            2.0,
+            4.0,
+            4.0,
+            8.0
+          ]
+        },
+        "south": {
+          "texture": "#skull",
+          "uv": [
+            6.0,
+            4.0,
+            8.0,
+            8.0
+          ]
+        },
+        "west": {
+          "texture": "#skull",
+          "uv": [
+            4.0,
+            4.0,
+            6.0,
+            8.0
+          ]
+        },
+        "east": {
+          "texture": "#skull",
+          "uv": [
+            0.0,
+            4.0,
+            2.0,
+            8.0
+          ]
+        }
+      }
+    }
+  ]
+}

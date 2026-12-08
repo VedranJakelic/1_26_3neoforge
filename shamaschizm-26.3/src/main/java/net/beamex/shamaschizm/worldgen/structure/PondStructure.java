@@ -17,7 +17,6 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.heightproviders.HeightProvider;
 import net.minecraft.world.level.levelgen.structure.Structure;
-import net.minecraft.world.level.levelgen.structure.Structure.StructureSettings;
 import net.minecraft.world.level.levelgen.structure.StructureType;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
@@ -146,8 +145,7 @@ public final class PondStructure extends Structure {
         Heightmap.Types heightmapType = projectStartToHeightmap
                 .orElse(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES);
 
-        boolean agartha=startPool.unwrapKey().map(k->k.identifier().getNamespace().equals("shamaschizm")
-                && java.util.Set.of("agartha1_pool","agartha2_pool","agartha3_pool").contains(k.identifier().getPath())).orElse(false);
+        boolean agartha=isAgartha();
         int x=context.chunkPos().getMiddleBlockX(),z=context.chunkPos().getMiddleBlockZ();
         int y=context.chunkGenerator().getFirstOccupiedHeight(x,z,heightmapType,context.heightAccessor(),context.randomState());
         var biome=context.biomeSource().createUncachedResolver(context.randomState()).getNoiseBiome(x>>2,y>>2,z>>2);
@@ -171,9 +169,14 @@ public final class PondStructure extends Structure {
             BlockPos anchor=stub.get().position();
             if(!isAreaFlatEnough(context,heightmapType,anchor))continue;
             if(avoidWater&&isAreaWatery(context,heightmapType,anchor))continue;
-            return stub;
+            return agartha ? AgarthaCluster.decorate(context, stub) : stub;
         }
         return Optional.empty();
+    }
+
+    boolean isAgartha() {
+        return startPool.unwrapKey().map(k->k.identifier().getNamespace().equals("shamaschizm")
+                && java.util.Set.of("agartha1_pool","agartha2_pool","agartha3_pool").contains(k.identifier().getPath())).orElse(false);
     }
 
     // ===================== Terrain checks =====================
@@ -254,3 +257,4 @@ public final class PondStructure extends Structure {
         return false;
     }
 }
+

@@ -1,0 +1,47 @@
+{
+  "squeak": {
+    "replace": true,
+    "sounds": [
+      {
+        "name": "shamaschizm_rat:rat_chitter_v2",
+        "type": "file"
+      }
+    ]
+  },
+  "throw": {
+    "replace": true,
+    "sounds": [
+      {
+        "name": "shamaschizm_rat:rat_throw_v2",
+        "type": "file"
+      }
+    ]
+  },
+  "hurt": {
+    "replace": true,
+    "sounds": [
+      {
+        "name": "shamaschizm_rat:rat_hurt_v2",
+        "type": "file"
+      }
+    ]
+  },
+  "death": {
+    "replace": true,
+    "sounds": [
+      {
+        "name": "shamaschizm_rat:rat_death_v2",
+        "type": "file"
+      }
+    ]
+  },
+  "splat": {
+    "replace": true,
+    "sounds": [
+      {
+        "name": "shamaschizm_rat:splat",
+        "type": "file"
+      }
+    ]
+  }
+}

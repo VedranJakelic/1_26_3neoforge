@@ -35,7 +35,10 @@
     "EclipseSkyMixin",
     "EclipseSkyStateMixin",
     "EclipseSunburnMixin",
-    "EclipseAstralServerMixin"
+    "EclipseAstralServerMixin",
+    "MuralPistonResolverMixin",
+    "TrippingVillagerRendererMixin",
+    "EclipseSpawnLightMixin"
   ],
   "client": [
     "PortalSkyDarknessMixin",

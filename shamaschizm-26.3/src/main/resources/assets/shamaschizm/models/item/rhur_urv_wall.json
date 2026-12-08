@@ -1,0 +1,89 @@
+{
+  "parent": "minecraft:block/block",
+  "render_type": "minecraft:cutout",
+  "textures": {
+    "stone": "minecraft:block/stone",
+    "picture": "shamaschizm:block/rhur_urv_wall",
+    "particle": "minecraft:block/stone"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        5.333333
+      ],
+      "to": [
+        16,
+        16,
+        10.666667
+      ],
+      "faces": {
+        "north": {
+          "texture": "#stone"
+        },
+        "south": {
+          "texture": "#stone"
+        },
+        "east": {
+          "texture": "#stone"
+        },
+        "west": {
+          "texture": "#stone"
+        },
+        "up": {
+          "texture": "#stone"
+        },
+        "down": {
+          "texture": "#stone"
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        5.32
+      ],
+      "to": [
+        16,
+        16,
+        5.32
+      ],
+      "faces": {
+        "north": {
+          "texture": "#picture",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        10.68
+      ],
+      "to": [
+        16,
+        16,
+        10.68
+      ],
+      "faces": {
+        "south": {
+          "texture": "#picture",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -315,5 +315,10 @@ void main() {
     float takeover=smoothstep(0.45,1.0,clamp(danger,0.0,1.0));
     takeover*=takeover;
     float opacity=strength*mix(shadowOpacity,1.0,takeover);
+    // Once the world-anchored vision forms, do not erase it with the scene's
+    // shadow mask. Its own directional opacity already fades it when looking away.
+    float revelationMask=1.0-smoothstep(.45,.85,length((visionCoord-vec2(.5))*aspect));
+    opacity=max(opacity,strength*blend*.90*revelationMask);
     fragColor=vec4(mix(scene,clamp(pattern,0.0,1.0),opacity),1.0);
 }
+

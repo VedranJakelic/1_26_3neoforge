@@ -16,7 +16,10 @@ import net.minecraft.util.FormattedCharSequence;
 public class GrimoireScreen extends Screen {
     private static final int PAGE_W=144,PAGE_H=178,SPREAD_W=292,TEXT_W=110,LINES=13;
     private static final Identifier PAPER=Shamaschizm.id("textures/gui/grimoire/book_ui_1.png");
-    private record Page(String artwork,List<FormattedCharSequence> lines,boolean chapter) {}
+    private record Page(String artwork,List<FormattedCharSequence> lines,boolean chapter,String initial) {
+        Page(String artwork,List<FormattedCharSequence> lines,boolean chapter){this(artwork,lines,chapter,"");}
+    }
+    private String pendingInitial="";
     private record Layer(int page,int depth,List<int[]> rectangles) {}
     private final List<Page> pages=new ArrayList<>();
     private final List<boolean[]> holes=new ArrayList<>();
@@ -40,7 +43,7 @@ public class GrimoireScreen extends Screen {
     }
     private Page blank(){return new Page(null,List.of(),false);}
     private void flush(List<FormattedCharSequence> pending){
-        if(!pending.isEmpty()){pages.add(new Page(null,List.copyOf(pending),false));pending.clear();}
+        if(!pending.isEmpty()){pages.add(new Page(null,List.copyOf(pending),false,pendingInitial));pending.clear();pendingInitial="";}
     }
     private void append(List<FormattedCharSequence> pending,FormattedCharSequence line){
         if(pending.size()==LINES)flush(pending);
@@ -52,6 +55,7 @@ public class GrimoireScreen extends Screen {
             if((pages.size()&1)!=0)pages.add(blank());
             pages.add(new Page(null,font.split(Component.literal(chapter.title()),TEXT_W),true));
             List<FormattedCharSequence> pending=new ArrayList<>();
+            boolean firstProse=true;
             for(String block:chapter.blocks()){
                 if(block.startsWith("[")){
                     flush(pending);
@@ -67,7 +71,13 @@ public class GrimoireScreen extends Screen {
                     }else pages.add(new Page(name,List.of(),false));
                 }else{
                     if(!pending.isEmpty()&&pending.size()<LINES-1)append(pending,FormattedCharSequence.EMPTY);
-                    for(var line:font.split(Component.literal(block),TEXT_W))append(pending,line);
+                    if(firstProse && !block.isBlank()){
+                        String opening=block.stripLeading();
+                        int end=opening.offsetByCodePoints(0,1);
+                        pendingInitial=opening.substring(0,end);
+                        firstProse=false;
+                        appendProse(pending,opening.substring(end));
+                    }else appendProse(pending,block);
                 }
             }
             flush(pending);
@@ -76,6 +86,23 @@ public class GrimoireScreen extends Screen {
         for(int i=0;i<pages.size();i++){
             String face=pages.get(i).artwork(),back=pages.get(i^1).artwork();
             holes.add(NerodemusPaper.leafMask(NerodemusTears.mask(face==null?"":face),NerodemusTears.mask(back==null?"":back)));
+        }
+    }
+    /** Narrow only the rows beside the initial, then return to the full text width. */
+    private void appendProse(List<FormattedCharSequence> pending,String text){
+        String remaining=text.strip();
+        while(!remaining.isEmpty()){
+            if(pending.size()==LINES)flush(pending);
+            int width=TEXT_W-(!pendingInitial.isEmpty()&&pending.size()<4?34:0);
+            String line=font.plainSubstrByWidth(remaining,width);
+            if(line.isEmpty())line=remaining.substring(0,remaining.offsetByCodePoints(0,1));
+            int end=line.length();
+            if(end<remaining.length()&&!Character.isWhitespace(remaining.charAt(end))){
+                int space=line.lastIndexOf(' ');
+                if(space>0)end=space;
+            }
+            pending.add(Component.literal(remaining.substring(0,end).stripTrailing()).getVisualOrderText());
+            remaining=remaining.substring(end).stripLeading();
         }
     }
     private List<Layer> layers(int index,int direction){
@@ -117,12 +144,14 @@ public class GrimoireScreen extends Screen {
             for(int[] r:layer.rectangles()){
                 g.enableScissor(x+r[0],r[1],x+r[2],r[3]);
                 int y=page.chapter()?(PAGE_H-page.lines().size()*10)/2:18;
+                int lineIndex=0;
+                if(!page.initial().isEmpty())IlluminatedInitial.draw(g,font,page.initial(),x+17,18);
                 for(var line:page.lines()){
                     if(y+font.lineHeight>r[1]&&y<r[3]){
-                        int tx=page.chapter()?x+(PAGE_W-font.width(line))/2:x+17;
+                        int tx=page.chapter()?x+(PAGE_W-font.width(line))/2:x+17+(!page.initial().isEmpty()&&lineIndex<4?34:0);
                         g.text(font,line,tx,y,0xFF362419,false);
                     }
-                    y+=10;
+                    y+=10;lineIndex++;
                 }
                 if(layer.page()>=0&&!page.chapter()&&(!page.lines().isEmpty()||page.artwork()!=null)){
                     String number=Integer.toString(layer.page()+1);int nx=x+(PAGE_W-font.width(number))/2,ny=PAGE_H-16;
@@ -142,3 +171,4 @@ public class GrimoireScreen extends Screen {
         }
     }
 }
+

@@ -21,6 +21,7 @@ public final class GardenAudioClient {
     private static boolean entered;
     private static GardenLoop loop;
     private static Object lastLevel;
+    private static int playbackGrace;
     public static float ambienceGain() { return ambience * net.beamex.shamaschizm.saints.audio.ArenaAudio.clientGain; }
     private static float approach(float current, float target) {
         return current + Math.max(-1F/60F, Math.min(1F/60F, target-current));
@@ -29,7 +30,7 @@ public final class GardenAudioClient {
         var mc = Minecraft.getInstance();
         if (mc.level != lastLevel) {
             if (loop != null) mc.getSoundManager().stop(loop);
-            lastLevel = mc.level; loop = null; entered = false; musicGain = 0; ambience = 1;
+            lastLevel = mc.level; playbackGrace = 0; loop = null; entered = false; musicGain = 0; ambience = 1;
             GardenAudio.proximity = 0; GardenAudio.inside = false;
         }
         if (mc.level == null || mc.player == null || mc.isPaused()) return;
@@ -57,15 +58,15 @@ public final class GardenAudioClient {
         // Music starts inside; on departure it fades to the quiet buffer level.
         musicGain = approach(musicGain, inside ? 1F : (entered ? 0.02F * near : 0F));
         if (entered && loop == null) {
-            loop = new GardenLoop(); mc.getSoundManager().play(loop);
+            loop = new GardenLoop(); playbackGrace = 40; mc.getSoundManager().play(loop);
         }
         if (near == 0 && musicGain <= 0) {
             entered = false;
             if (loop != null) mc.getSoundManager().stop(loop);
             loop = null;
-        } else if (loop != null && !mc.getSoundManager().isActive(loop)) {
+        } else if (loop != null && playbackGrace-- <= 0 && !mc.getSoundManager().isActive(loop)) {
             // Restart after resource reload or an explicit sound stop.
-            loop = new GardenLoop(); mc.getSoundManager().play(loop);
+            loop = new GardenLoop(); playbackGrace = 40; mc.getSoundManager().play(loop);
         }
     }
     @SubscribeEvent public static void play(PlaySoundEvent e) {
@@ -77,13 +78,15 @@ public final class GardenAudioClient {
         if (sound.getSource() == SoundSource.AMBIENT || sound.getSource() == SoundSource.MUSIC)
             e.setSound(new Faded(sound, mc.level));
     }
+    // The garden is its own music zone. Arena/corridor gain still fades ambience,
+    // but must not silence this explicitly requested track inside garden1.
     private static final class GardenLoop extends AbstractTickableSoundInstance {
         GardenLoop() {
             super(SoundEvent.createVariableRangeEvent(MUSIC), SoundSource.MUSIC, SoundInstance.createUnseededRandom());
-            looping = true; delay = 0; relative = true; attenuation = Attenuation.NONE; volume = musicGain * net.beamex.shamaschizm.saints.audio.ArenaAudio.clientGain;
+            looping = true; delay = 0; relative = true; attenuation = Attenuation.NONE; volume = musicGain;
         }
         @Override public boolean canStartSilent() { return true; }
-        @Override public void tick() { volume = musicGain * net.beamex.shamaschizm.saints.audio.ArenaAudio.clientGain; }
+        @Override public void tick() { volume = musicGain; }
     }
     /** Delegates resolution/playback properties while updating only volume every sound tick. */
     private static final class Faded implements TickableSoundInstance {
@@ -111,3 +114,4 @@ public final class GardenAudioClient {
         public void tick() { if (source instanceof TickableSoundInstance t) t.tick(); }
     }
 }
+

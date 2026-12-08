@@ -31,7 +31,7 @@ public final class LivingSmokeSpawning {
             if (entity instanceof LivingSmoke smoke && smoke.isAlive() && ++living >= GLOBAL_CAP) return;
         }
         for (var player : server.players()) {
-            if (!player.isAlive() || player.isCreative() || player.isSpectator() || player.getY() > 125) continue;
+            if (!player.isAlive() || player.isSpectator() || player.getY() > 125) continue;
             double depth = Math.clamp((130 - player.getY()) / 130, 0, 1);
             if (server.getRandom().nextDouble() > .035 + .14 * depth) continue;
             for (int attempt = 0; attempt < 12; attempt++) {
@@ -60,3 +60,4 @@ public final class LivingSmokeSpawning {
         }
     }
 }
+

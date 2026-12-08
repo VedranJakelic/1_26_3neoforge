@@ -17,7 +17,7 @@ public final class StoneMuralBlock extends Block {
     public static final IntegerProperty COLUMN=IntegerProperty.create("column",0,2), ROW=IntegerProperty.create("row",0,2);
     private boolean removing;
     public StoneMuralBlock(Properties properties){
-        super(properties);registerDefaultState(stateDefinition.any().setValue(FACING,Direction.NORTH).setValue(COLUMN,1).setValue(ROW,0));
+        super(properties.pushReaction(net.minecraft.world.level.material.PushReaction.PUSH_PULL));registerDefaultState(stateDefinition.any().setValue(FACING,Direction.NORTH).setValue(COLUMN,1).setValue(ROW,0));
     }
     @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block,BlockState> builder){builder.add(FACING,COLUMN,ROW);}
     private static BlockPos part(BlockPos base,Direction facing,int column,int row){return base.relative(facing.getCounterClockWise(),column-1).above(row);}
@@ -44,7 +44,7 @@ public final class StoneMuralBlock extends Block {
     }
     @Override protected void affectNeighborsAfterRemoval(BlockState state,ServerLevel level,BlockPos pos,boolean piston){
         super.affectNeighborsAfterRemoval(state,level,pos,piston);
-        if(removing||level.getBlockState(pos).is(this))return;
+        if(piston||removing||level.getBlockState(pos).is(this))return;
         removing=true;
         try{
             BlockPos base=base(pos,state);Direction facing=state.getValue(FACING);
@@ -61,3 +61,4 @@ public final class StoneMuralBlock extends Block {
         return rotate(state,mirror.getRotation(state.getValue(FACING))).setValue(COLUMN,2-state.getValue(COLUMN));
     }
 }
+

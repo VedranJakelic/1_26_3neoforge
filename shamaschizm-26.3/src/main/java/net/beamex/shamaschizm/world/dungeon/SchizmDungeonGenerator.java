@@ -65,7 +65,7 @@ public final class SchizmDungeonGenerator {
             | Block.UPDATE_KNOWN_SHAPE
             | Block.UPDATE_SKIP_SHAPE_UPDATE_ON_WIRE
             | Block.UPDATE_SKIP_ON_PLACE;
-    public static final int ADDITIONAL_ROOMS = 60;
+    public static final int ADDITIONAL_ROOMS = 40;
     // Does not include the spawn room, which already requires an exit.
     public static final int FIRST_ROOMS_WITH_EXITS = 15;
     public static final int FAILED_SEARCHES_PER_EXIT = 5;
@@ -145,7 +145,7 @@ public final class SchizmDungeonGenerator {
             if (selected < 0) throw new IllegalArgumentException("All spawn rooms have zero weight at Y=" + bottomY);
             List<Room> choices = new ArrayList<>();
             for (var entry : config.rooms()) {
-                if(entry.template().equals("shamaschizm:entrance2") || entry.template().equals("shamaschizm:arena2"))continue;
+                if(entry.template().equals("shamaschizm:entrance2") || entry.template().equals("shamaschizm:arena2") || entry.template().equals("shamaschizm:arena1"))continue;
                 choices.add(load(level, entry, false));
             }
             return new Prepared(config, starts.get(selected), choices);
@@ -178,6 +178,10 @@ public final class SchizmDungeonGenerator {
         String name = entry.template();
         StructureTemplate template = level.getStructureTemplateManager().get(Identifier.parse(name))
                 .orElseThrow(() -> new IllegalArgumentException("Missing structure: " + name));
+        return loadTemplate(level,entry,start,template);
+    }
+    private static Room loadTemplate(ServerLevel level,DungeonRoomConfig.Entry entry,boolean start,StructureTemplate template){
+        String name=entry.template();
         var size = template.getSize();
         if (size.getX() < 3 || size.getZ() < 3 || size.getY() < 3
                 || size.getX() > MAX_ROOM_WIDTH || size.getZ() > MAX_ROOM_WIDTH
@@ -428,45 +432,44 @@ public final class SchizmDungeonGenerator {
             return new Result(false, 0);
         }
         if (layout.size() != beforeCyan) capRemainingExits(level, layout, prepared, random, reservationCenter);
-        List<BoundingBox> olderRoomBoxes = new ArrayList<>();
-        for (Placed room : layout) {
-            var box = room.box;
-            AABB swordBounds = new AABB(box.minX(), box.minY(), box.minZ(),
-                    box.maxX() + 1.0D, box.maxY() + 1.0D, box.maxZ() + 1.0D);
-            // Do not reclassify an existing player-planted sword in this volume.
-            java.util.Set<java.util.UUID> existingSwords = new java.util.HashSet<>();
-            for (PlantedSwordEntity sword : level.getEntitiesOfClass(PlantedSwordEntity.class, swordBounds)) {
-                existingSwords.add(sword.getUUID());
+        PendingBuild build=new PendingBuild(level,origin,layout);
+        List<Placed> initialRooms=new ArrayList<>();
+        try {
+            for(int i=0;i<layout.size();i++)if(build.done.get(i)){
+                build.place(level,i,null);initialRooms.add(layout.get(i));
             }
-            if (!room.room.template.placeInWorld(level, room.origin, room.origin,
-                    settings(room.rotation).addProcessor(new OlderRoomPriorityProcessor(olderRoomBoxes)),
-                    level.getRandom(), QUIET_STRUCTURE_FLAGS)) {
-                // Restore the custom terrain block if a planned placement fails.
-                // Restore all planned volumes if the template API reports failure.
-                for (Placed rollback : layout) {
-                    var b = rollback.box;
-                    for (BlockPos p : BlockPos.betweenClosed(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ())) {
-                        level.setBlock(p, SchizmStoneRegistration.SCHIZM_STONE.defaultBlockState(), QUIET_STRUCTURE_FLAGS);
-                    }
-                }
-                Shamaschizm.LOGGER.error("Dungeon placement failed for {} at {}", room.room.name, room.origin);
-                return new Result(false, 0);
+            finishRooms(level,initialRooms,layout,random,true);
+        } catch(RuntimeException failure) {
+            for(Placed rollback:layout){
+                var b=rollback.box;
+                for(BlockPos p:BlockPos.betweenClosed(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ()))
+                    level.setBlock(p,SchizmStoneRegistration.SCHIZM_STONE.defaultBlockState(),QUIET_STRUCTURE_FLAGS);
             }
-            olderRoomBoxes.add(room.box);
-            for (PlantedSwordEntity sword : level.getEntitiesOfClass(PlantedSwordEntity.class, swordBounds)) {
-                if (!existingSwords.contains(sword.getUUID())) sword.markGeneratedInRoom();
-            }
+            Shamaschizm.LOGGER.error("Initial dungeon placement failed at {}; player entry aborted",origin,failure);
+            return new Result(false,0);
         }
+        build.sealFrontiers(level);
+        if(build.done.cardinality()<layout.size())DungeonBuildQueue.get(level).add(Long.toUnsignedString(origin.asLong()),build);
+        Shamaschizm.LOGGER.info("Schizm staged dungeon at {}: {} rooms ready, {} planned",origin,initialRooms.size(),layout.size());
+        return new Result(true,layout.size()-1);
+    }
+    private static void finishRooms(ServerLevel level,List<Placed> selected,List<Placed> layout,Random random,boolean initial){
         // Structure placement deliberately skips onPlace and neighbor updates. Correct
         // every generated portal component explicitly without waking redstone.
-        orientGeneratedPortals(level, layout);
+        orientGeneratedPortals(level, selected);
         // A structure file can contain a used vault, an old-format config, or an
         // interrupted ejection state. Recreate each vault so every generated room
         // starts with empty player history and a valid Schizm-specific config.
-        for (Placed room : layout) {
+        for (Placed room : selected) {
             configureVaults(level, room, layout);
         }
-        for(Placed room:layout){
+        for(Placed room:selected){
+            // Stylite arena1 registration
+            if (room.room.name.equals("shamaschizm:arena1") && !room.room.exits.isEmpty()) {
+                net.beamex.shamaschizm.stylite.arena.Arena1Zones.get(level).add(
+                        level, room.box,
+                        room.origin.offset(rotate(room.room.exits.getFirst().local, room.rotation)));
+            }
             if(room.room.name.equals("shamaschizm:arena2"))
                 net.beamex.shamaschizm.saints.audio.ArenaZones.get(level).add(room.box,room.origin,room.origin,true);
             if(room.room.name.equals("shamaschizm:entrance2") && room.room.entrance!=null && room.room.exits.size()==1)
@@ -475,7 +478,7 @@ public final class SchizmDungeonGenerator {
                     room.origin.offset(rotate(room.room.exits.getFirst().local,room.rotation)),false);
         }
         // Do this last: aligned green/red markers can occupy the very same block.
-        for (Placed room : layout) {
+        for (Placed room : selected) {
             for (BlockPos marker : room.room.markers) {
                 BlockPos pos = room.origin.offset(rotate(marker, room.rotation));
                 // A newer marker must not carve a hole in an older wall or portal.
@@ -486,16 +489,16 @@ public final class SchizmDungeonGenerator {
         }
         // Resolve coloured structure markers only after all rooms have been placed and
         // their overlapping volumes assigned to the older room.
-        generateColouredMarkers(level, layout, random);
-        for (Placed room : layout) net.beamex.shamaschizm.world.SchizmTrapUpdates.queueRoom(level,room.box);
-        for (Placed room : layout) {
-            if (!room.room.name.equals("shamaschizm:garden1") && !room.room.name.equals("shamaschizm:arena2")
+        generateColouredMarkers(level, layout, random, selected);
+        for (Placed room : selected) net.beamex.shamaschizm.world.SchizmTrapUpdates.queueRoom(level,room.box);
+        for (Placed room : selected) {
+            if (!room.room.name.equals("shamaschizm:garden1") && !room.room.name.equals("shamaschizm:arena2") && !room.room.name.equals("shamaschizm:arena1")
                     && room.room.entry.tag().equals(GRAND_ROOM_TAG)
                     && random.nextFloat() < GRAND_RIDER_CHANCE) {
                 spawnGrandRoomRider(level, room, random);
             }
         }
-        for (Placed room : layout) {
+        for (Placed room : selected) {
             if (room.room.name.equals("shamaschizm:garden1")) {
                 GardenData.get(level).add(room.box);
                 GardenZoneEntity zone = GardenZoneRegistration.GARDEN_ZONE.create(
@@ -508,17 +511,22 @@ public final class SchizmDungeonGenerator {
                 }
             }
         }
-        for(Placed arena:layout)if(arena.room.name.equals("shamaschizm:arena2")){
+        for(Placed arena:selected)if(arena.room.name.equals("shamaschizm:arena2")){
             List<OpenExit> exits=new ArrayList<>();addExits(arena,exits);
-            for(Placed garden:layout)if(garden.room.name.equals("shamaschizm:garden1")){
+            for(Placed garden:selected)if(garden.room.name.equals("shamaschizm:garden1")){
                 BlockPos doorway=garden.origin.offset(rotate(garden.room.entrance,garden.rotation));
                 if(exits.stream().anyMatch(e->e.position.equals(doorway)))
                     net.beamex.shamaschizm.experimental.BossGardenLocks.get(level).add(level,arena.box,garden.box,doorway);
             }
         }
-        spawnRouteElves(level, layout);
-        Shamaschizm.LOGGER.info("Schizm dungeon at {}: {} + {} rooms", origin, prepared.start.name, layout.size() - 1);
-        return new Result(true, layout.size() - 1);
+        int piles=0;
+        for(Placed room:selected) piles+=net.beamex.shamaschizm.bones.BonePileDecoration.decorate(level,room.box,random,p->ownsPosition(layout,room,p));
+        if(initial&&piles==0)for(Placed room:selected){
+            piles+=net.beamex.shamaschizm.bones.BonePileDecoration.decorate(level,room.box,random,p->ownsPosition(layout,room,p),true);
+            if(piles>0)break;
+        }
+        Shamaschizm.LOGGER.info("Schizm bone decoration: {} piles placed in {} completed rooms",piles,selected.size());
+        if(initial)spawnRouteElves(level, layout);
     }
 
     /** Breadth-first traversal counts rooms equally, including red-to-red loop links. */
@@ -885,6 +893,31 @@ public final class SchizmDungeonGenerator {
         return exits.remove(lowest);
     }
 
+    private static List<Room> arena1Route(ServerLevel level, String tag) {
+        List<Room> route = new ArrayList<>();
+        for (String name : List.of("arena1", "garden1")) {
+            route.add(load(level,
+                    new DungeonRoomConfig.Entry("shamaschizm:" + name, tag, 1.0),
+                    false));
+        }
+        if (route.getFirst().exits.size() != 1) {
+            throw new IllegalArgumentException(
+                    "arena1 must have exactly one red-wool exit");
+        }
+        return route;
+    }
+
+    public static String validateArena1Route(ServerLevel level) {
+        try {
+            arena1Route(level, "normal");
+            return null;
+        } catch (Exception exception) {
+            return exception.getMessage() == null
+                    ? exception.toString()
+                    : exception.getMessage();
+        }
+    }
+
     private static List<Room> arenaRoute(ServerLevel level,String tag){
         List<Room> route=new ArrayList<>();
         for(String name:List.of("entrance2","arena2","garden1"))route.add(load(level,new DungeonRoomConfig.Entry("shamaschizm:"+name,tag,1.0),false));
@@ -916,7 +949,9 @@ public final class SchizmDungeonGenerator {
         List<Room> ending;
         try {
             // Plan the whole optional route before committing any part of it.
-            ending = net.beamex.shamaschizm.experimental.ExperimentalSettings.get(level).arenaGarden()
+            ending = net.beamex.shamaschizm.stylite.arena.Arena1Settings.get(level).enabled()
+                    ? arena1Route(level,prepared.start.entry.tag())
+                    : net.beamex.shamaschizm.experimental.ExperimentalSettings.get(level).arenaGarden()
                     ? arenaRoute(level,prepared.start.entry.tag())
                     : List.of(load(level,new DungeonRoomConfig.Entry("shamaschizm:garden1",prepared.start.entry.tag(),1.0),false));
         } catch (Exception exception) {
@@ -1369,14 +1404,14 @@ public final class SchizmDungeonGenerator {
      * with adjacent lime wool indicating the front side of that doorway.
      * Never modify a marker covered by an older room, including older-room air.
      */
-    private static void generateColouredMarkers(ServerLevel level, List<Placed> layout, Random random) {
+    private static void generateColouredMarkers(ServerLevel level, List<Placed> layout, Random random, List<Placed> selected) {
         DoorwayData doorways = DoorwayData.get(level);
         int availableSlots = Math.max(0, Doorway.MAX_DOORWAYS - doorways.all().size());
         List<GeneratedPortal> available = new ArrayList<>();
         List<PortalPair> pairs = new ArrayList<>();
         int created = 0;
 
-        for (Placed room : layout) {
+        for (Placed room : selected) {
             for (BlockPos local : room.room.serpentMarkers) {
                 BlockPos pos = room.origin.offset(rotate(local, room.rotation));
                 if (!ownsPosition(layout, room, pos) || !level.getBlockState(pos).is(Blocks.WOOL.blue())) continue;
@@ -1578,5 +1613,225 @@ public final class SchizmDungeonGenerator {
             }
         }
     }
+    private static java.util.BitSet existingElfRoute(List<Placed> layout){
+        record Door(int room, BlockPos pos, Direction facing) {}
+        List<Door> doors = new ArrayList<>();
+        for (int i=0;i<layout.size();i++) {
+            Placed room=layout.get(i);
+            if(room.room.entrance!=null) doors.add(new Door(i,
+                    room.origin.offset(rotate(room.room.entrance,room.rotation)),room.rotation.rotate(room.room.entranceFace)));
+            List<OpenExit> exits=new ArrayList<>();addExits(room,exits);
+            for(OpenExit exit:exits)doors.add(new Door(i,exit.position,exit.outward));
+        }
+        int[] parent=new int[layout.size()];java.util.Arrays.fill(parent,-1);
+        BlockPos[] connection=new BlockPos[layout.size()];
+        java.util.ArrayDeque<Integer> queue=new java.util.ArrayDeque<>();queue.add(0);parent[0]=0;
+        int garden=-1;
+        while(!queue.isEmpty()) {
+            int current=queue.removeFirst();
+            if(layout.get(current).room.name.equals("shamaschizm:garden1")){garden=current;break;}
+            for(Door a:doors)if(a.room==current)for(Door b:doors)
+                if(parent[b.room]<0 && a.pos.equals(b.pos) && a.facing==b.facing.getOpposite()) {
+                    parent[b.room]=current;connection[b.room]=a.pos;queue.addLast(b.room);
+                }
+        }
+        if(garden<0)return new java.util.BitSet();
+        var result=new java.util.BitSet();
+        for(int i=garden;;i=parent[i]){result.set(i);if(i==0)break;}
+        return result;
+    }
+    public static DungeonBuildQueue.Work resumeBuild(ServerLevel level,String progress,String definition){
+        return new PendingBuild(level,progress,definition);
+    }
+    private static final class PendingBuild implements DungeonBuildQueue.Work {
+        final List<Placed> layout;
+        final BlockPos origin;
+        final java.util.BitSet done;
+        final Map<BlockPos,Seal> seals=new java.util.LinkedHashMap<>();
+        final String definition;
+        int current=-1,slice=0;
+        String cachedSeals;
+        private static final class Seal {
+            BlockState desired;final BlockState cover;
+            Seal(BlockState desired,BlockState cover){this.desired=desired;this.cover=cover;}
+        }
+        PendingBuild(ServerLevel level,BlockPos origin,List<Placed> layout){
+            this.origin=origin;this.layout=List.copyOf(layout);done=initialRooms(layout);
+            definition=definition();
+        }
+        PendingBuild(ServerLevel level,String saved,String definition){
+            this.definition=definition;
+            var meta=com.google.gson.JsonParser.parseString(definition).getAsJsonObject();
+            origin=BlockPos.of(meta.get("origin").getAsLong());layout=new ArrayList<>();
+            Map<String,StructureTemplate> templates=new HashMap<>();
+            for(var entry:meta.getAsJsonObject("templates").entrySet())try{
+                var bytes=java.util.Base64.getDecoder().decode(entry.getValue().getAsString());
+                var nbt=net.minecraft.nbt.NbtIo.readCompressed(new java.io.ByteArrayInputStream(bytes),net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+                var template=new StructureTemplate();template.load(level.registryAccess().lookupOrThrow(Registries.BLOCK),nbt);templates.put(entry.getKey(),template);
+            }catch(java.io.IOException ex){throw new IllegalStateException("Cannot restore planned template",ex);}
+            for(var element:meta.getAsJsonArray("rooms")){
+                var item=element.getAsJsonObject();String name=item.get("name").getAsString();
+                var entry=new DungeonRoomConfig.Entry(name,item.get("tag").getAsString(),item.get("weight").getAsDouble());
+                Room room=loadTemplate(level,entry,layout.isEmpty(),templates.get(name));
+                if(item.get("cyan").getAsBoolean())room=throughCyan(room);
+                layout.add(placed(room,BlockPos.of(item.get("pos").getAsLong()),Rotation.values()[item.get("rotation").getAsInt()]));
+            }
+            var state=com.google.gson.JsonParser.parseString(saved).getAsJsonObject();done=new java.util.BitSet();
+            for(var element:state.getAsJsonArray("done"))done.set(element.getAsInt());
+            current=state.get("current").getAsInt();slice=state.get("slice").getAsInt();
+            for(var element:state.getAsJsonArray("seals")){
+                var record=element.getAsJsonArray();
+                seals.put(BlockPos.of(record.get(0).getAsLong()),new Seal(
+                    BlockState.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,record.get(1)).getOrThrow(),
+                    BlockState.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,record.get(2)).getOrThrow()));
+            }
+        }
+        @Override public String definition(){
+            if(definition!=null)return definition;
+            var meta=new com.google.gson.JsonObject();meta.addProperty("origin",origin.asLong());
+            var templates=new com.google.gson.JsonObject();var rooms=new com.google.gson.JsonArray();
+            for(Placed p:layout){
+                if(!templates.has(p.room.name))try{
+                    var bytes=new java.io.ByteArrayOutputStream();
+                    net.minecraft.nbt.NbtIo.writeCompressed(p.room.template.save(new net.minecraft.nbt.CompoundTag()),bytes);
+                    templates.addProperty(p.room.name,java.util.Base64.getEncoder().encodeToString(bytes.toByteArray()));
+                }catch(java.io.IOException ex){throw new IllegalStateException("Cannot snapshot planned template",ex);}
+                var item=new com.google.gson.JsonObject();item.addProperty("name",p.room.name);item.addProperty("tag",p.room.entry.tag());item.addProperty("weight",p.room.entry.weight());
+                item.addProperty("pos",p.origin.asLong());item.addProperty("rotation",p.rotation.ordinal());
+                item.addProperty("cyan",p.room.cyan!=null&&p.room.cyan.equals(p.room.entrance));rooms.add(item);
+            }
+            meta.add("templates",templates);meta.add("rooms",rooms);return meta.toString();
+        }
+        @Override public String snapshot(){
+            var state=new com.google.gson.JsonObject();var ready=new com.google.gson.JsonArray();
+            for(int i=done.nextSetBit(0);i>=0;i=done.nextSetBit(i+1))ready.add(i);
+            state.add("done",ready);state.addProperty("current",current);state.addProperty("slice",slice);
+            if(cachedSeals==null){
+                var barriers=new com.google.gson.JsonArray();seals.forEach((p,s)->{
+                    var a=new com.google.gson.JsonArray();a.add(p.asLong());
+                    a.add(BlockState.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE,s.desired).getOrThrow());
+                    a.add(BlockState.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE,s.cover).getOrThrow());barriers.add(a);
+                });cachedSeals=barriers.toString();
+            }
+            String progress=state.toString();return progress.substring(0,progress.length()-1)+",\"seals\":"+cachedSeals+"}";
+        }
+        private static java.util.BitSet initialRooms(List<Placed> layout){
+            int n=layout.size();int[] parent=new int[n];java.util.Arrays.fill(parent,-1);parent[0]=0;
+            Map<BlockPos,List<Integer>> doors=new HashMap<>();
+            for(int i=0;i<n;i++){
+                var room=layout.get(i);var markers=new java.util.HashSet<>(room.room.markers);
+                if(room.room.entrance!=null)markers.add(room.room.entrance);
+                if(room.room.cyan!=null)markers.add(room.room.cyan);
+                for(BlockPos local:markers)doors.computeIfAbsent(room.origin.offset(rotate(local,room.rotation)),p->new ArrayList<>()).add(i);
+            }
+            List<java.util.Set<Integer>> neighbors=new ArrayList<>();for(int i=0;i<n;i++)neighbors.add(new java.util.HashSet<>());
+            for(var group:doors.values())for(int a:group)for(int b:group)if(a!=b)neighbors.get(a).add(b);
+            var queue=new java.util.ArrayDeque<Integer>();queue.add(0);var order=new ArrayList<Integer>();
+            while(!queue.isEmpty()){
+                int a=queue.removeFirst();order.add(a);
+                for(int b:neighbors.get(a).stream().sorted().toList())if(parent[b]<0){parent[b]=a;queue.add(b);}
+            }
+            var required=existingElfRoute(layout);for(int i=0;i<Math.min(30,order.size());i++)required.set(order.get(i));
+            for(int i=0;i<n;i++){
+                var room=layout.get(i).room;
+                if(!room.portals.isEmpty()||room.cyan!=null||room.name.equals("shamaschizm:entrance2")||room.name.equals("shamaschizm:arena2")||room.name.equals("shamaschizm:arena1")||room.name.equals("shamaschizm:garden1"))required.set(i);
+                // Load the immediate surroundings of portal rooms before allowing remote views.
+                if(!room.portals.isEmpty())for(int neighbor:neighbors.get(i))required.set(neighbor);
+            }
+            for(int i=required.nextSetBit(0);i>=0;i=required.nextSetBit(i+1)){
+                if(parent[i]<0){required.set(0,n);return required;}
+                for(int p=i;p!=0;p=parent[p])required.set(p);
+            }
+            // If an unusual template topology cannot be verified, use the safe full-load fallback.
+            if(order.size()!=n)required.set(0,n);
+            return required;
+        }
+        void place(ServerLevel level,int index,BoundingBox clip){
+            Placed room=layout.get(index);var settings=settings(room.rotation);
+            List<BoundingBox> older=new ArrayList<>();for(int i=0;i<index;i++)older.add(layout.get(i).box);
+            settings.addProcessor(new OlderRoomPriorityProcessor(older));if(clip!=null)settings.setBoundingBox(clip);
+            var b=room.box;var bounds=new AABB(b.minX(),b.minY(),b.minZ(),b.maxX()+1,b.maxY()+1,b.maxZ()+1);
+            var before=new java.util.HashSet<java.util.UUID>();
+            for(PlantedSwordEntity sword:level.getEntitiesOfClass(PlantedSwordEntity.class,bounds))before.add(sword.getUUID());
+            if(!room.room.template.placeInWorld(level,room.origin,room.origin,settings,level.getRandom(),QUIET_STRUCTURE_FLAGS))throw new IllegalStateException("Room placement failed: "+room.room.name);
+            for(PlantedSwordEntity sword:level.getEntitiesOfClass(PlantedSwordEntity.class,bounds))if(!before.contains(sword.getUUID()))sword.markGeneratedInRoom();
+            // A slice can touch a sealed shared wall. Preserve its intended state and re-cover it before packets flush.
+            seals.forEach((pos,seal)->{
+                if(clip==null||!clip.isInside(pos))return;
+                if(ownsPosition(layout,room,pos)){
+                    var actual=level.getBlockState(pos);
+                    if(!actual.equals(seal.desired)){seal.desired=actual;cachedSeals=null;}
+                }
+                if(!level.getBlockState(pos).equals(seal.cover))level.setBlock(pos,seal.cover,QUIET_STRUCTURE_FLAGS);
+            });
+        }
+        void sealFrontiers(ServerLevel level){
+            for(int i=0;i<layout.size();i++)if(done.get(i))for(int j=0;j<layout.size();j++)if(!done.get(j)){
+                var a=layout.get(i).box;var b=layout.get(j).box;if(!a.intersects(b))continue;
+                for(BlockPos mutable:BlockPos.betweenClosed(Math.max(a.minX(),b.minX()),Math.max(a.minY(),b.minY()),Math.max(a.minZ(),b.minZ()),Math.min(a.maxX(),b.maxX()),Math.min(a.maxY(),b.maxY()),Math.min(a.maxZ(),b.maxZ()))){
+                    BlockPos p=mutable.immutable();if(seals.containsKey(p))continue;
+                    BlockState desired=level.getBlockState(p),cover=desired;
+                    if(level.getBlockEntity(p)==null&&(desired.getCollisionShape(level,p).isEmpty()||!desired.getFluidState().isEmpty()))cover=Blocks.STONE.defaultBlockState();
+                    seals.put(p,new Seal(desired,cover));cachedSeals=null;level.setBlock(p,cover,QUIET_STRUCTURE_FLAGS);
+                }
+            }
+        }
+        private double distanceSquared(ServerLevel level,BoundingBox b){
+            double closest=Double.POSITIVE_INFINITY;
+            for(var p:level.players()){
+                double dx=Math.max(0,Math.max(b.minX()-p.getX(),p.getX()-b.maxX()));
+                double dy=Math.max(0,Math.max(b.minY()-p.getY(),p.getY()-b.maxY()));
+                double dz=Math.max(0,Math.max(b.minZ()-p.getZ(),p.getZ()-b.maxZ()));
+                closest=Math.min(closest,dx*dx+dy*dy+dz*dz);
+            }return closest;
+        }
+        @Override public int step(ServerLevel level){
+            boolean released=level.getGameTime()%20==0&&releaseSeals(level);
+            if(done.cardinality()==layout.size())return seals.isEmpty()?2:released?1:0;
+            if(current<0){
+                double nearest=Double.POSITIVE_INFINITY;
+                for(int i=0;i<layout.size();i++)if(!done.get(i)){
+                    double distance=distanceSquared(level,layout.get(i).box);
+                    if(distance<16*16)continue;
+                    if(current<0||distance<nearest){current=i;nearest=distance;}
+                }
+                if(current<0)return released?1:0;slice=0;
+            }
+            var room=layout.get(current);var b=room.box;
+            if(distanceSquared(level,b)<16*16)return released?1:0;
+            int nx=(b.getXSpan()+15)/16,ny=(b.getYSpan()+15)/16,nz=(b.getZSpan()+15)/16;
+            int x=slice%nx,y=(slice/nx)%ny,z=slice/(nx*ny);
+            var clip=new BoundingBox(b.minX()+x*16,b.minY()+y*16,b.minZ()+z*16,Math.min(b.maxX(),b.minX()+x*16+15),Math.min(b.maxY(),b.minY()+y*16+15),Math.min(b.maxZ(),b.minZ()+z*16+15));
+            place(level,current,clip);slice++;
+            if(slice>=nx*ny*nz){
+                // Finalizers must see the real markers/vault states, not temporary covers.
+                seals.forEach((pos,seal)->{if(ownsPosition(layout,room,pos))level.setBlock(pos,seal.desired,QUIET_STRUCTURE_FLAGS);});
+                finishRooms(level,List.of(room),layout,new Random(level.getSeed()^room.origin.asLong()),false);
+                seals.forEach((pos,seal)->{if(ownsPosition(layout,room,pos)){seal.desired=level.getBlockState(pos);cachedSeals=null;level.setBlock(pos,seal.cover,QUIET_STRUCTURE_FLAGS);}});
+                done.set(current);current=-1;slice=0;
+                sealFrontiers(level);
+            }
+            return 1;
+        }
+        private boolean releaseSeals(ServerLevel level){
+            boolean changed=false;
+            var iterator=seals.entrySet().iterator();
+            while(iterator.hasNext()){
+                var entry=iterator.next();BlockPos pos=entry.getKey();boolean needed=false;
+                for(int i=0;i<layout.size();i++)if(!done.get(i)&&layout.get(i).box.isInside(pos)){needed=true;break;}
+                if(needed)continue;
+                for(var player:level.players())if(player.distanceToSqr(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5)<48*48){needed=true;break;}
+                if(!needed){
+                    if(level.getBlockState(pos).equals(entry.getValue().cover))level.setBlock(pos,entry.getValue().desired,QUIET_STRUCTURE_FLAGS);
+                    iterator.remove();cachedSeals=null;changed=true;
+                }
+            }
+            return changed;
+        }
+        @Override public boolean protects(BlockPos p){
+            if(seals.containsKey(p))return true;
+            for(int i=0;i<layout.size();i++)if(!done.get(i)&&layout.get(i).box.isInside(p))return true;
+            return false;
+        }
+    }
 }
-

@@ -49,6 +49,18 @@ mat4 end_portal_layer(float layer) {
 }
 
 
+
+// A small screen-space pixel label; composited after the portal mask so it stays readable.
+const int LOADING_ROWS[70]=int[70](16,16,16,16,16,16,31,0,0,14,17,17,17,14,0,0,14,1,15,17,15,1,1,15,17,17,17,15,4,0,12,4,4,4,14,0,0,30,17,17,17,17,0,15,17,17,15,1,14,0,0,0,0,0,6,6,0,0,0,0,0,6,6,0,0,0,0,0,6,6);
+float loadingInk(vec2 uv) {
+    float pixel=0.0035;
+    vec2 q=(vec2(uv.x*Clock.y,1.0-uv.y)-vec2(Clock.y*0.5-29.5*pixel,0.87))/pixel;
+    ivec2 p=ivec2(floor(q));
+    if(p.x<0||p.x>=59||p.y<0||p.y>=7)return 0.0;
+    int column=p.x%6; if(column==5)return 0.0;
+    return float((LOADING_ROWS[(p.x/6)*7+p.y]>>(4-column))&1);
+}
+
 void main() {
     vec4 projected=vec4(texCoord,0.0,1.0);
     vec3 color=texture(SkySampler,fract(texCoord)).rgb*COLORS[0];
@@ -59,5 +71,10 @@ void main() {
     color=clamp(color,0.0,1.0);
     vec4 ink=texture(MaskSampler,vec2(texCoord.x,1.0-texCoord.y));
     float mask=clamp(dot(ink.rgb,vec3(0.2126,0.7152,0.0722))*ink.a,0.0,1.0);
-    fragColor=vec4(mix(color,vec3(1.0)-color,mask),1.0);
+    vec3 finalColor=mix(color,vec3(1.0)-color,mask);
+    float shadow=loadingInk(texCoord+vec2(-0.0035/Clock.y,0.0035));
+    finalColor=mix(finalColor,vec3(0.03),shadow);
+    finalColor=mix(finalColor,vec3(0.95),loadingInk(texCoord));
+    fragColor=vec4(finalColor,1.0);
 }
+

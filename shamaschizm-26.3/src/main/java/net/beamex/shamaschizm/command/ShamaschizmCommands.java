@@ -81,6 +81,10 @@ public final class ShamaschizmCommands {
             String error=SchizmDungeonGenerator.validateArenaRoute(source.getLevel());
             if(error!=null){source.sendFailure(Component.literal("Cannot enable arena2 route: "+error));return 0;}
         }
+        if (enabled) {
+            net.beamex.shamaschizm.stylite.arena.Arena1Settings
+                    .get(source.getLevel()).set(false);
+        }
         ExperimentalSettings.get(source.getLevel()).setArenaGarden(enabled);
         source.sendSuccess(()->Component.literal("Experimental arena2 garden route "+(enabled?"enabled":"disabled")+" for future dungeons. Existing arena door locks remain in effect."),true);return 1;
     }

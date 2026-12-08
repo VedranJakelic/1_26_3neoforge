@@ -1,6 +1,5 @@
 package net.beamex.shamaschizm.block;
 
-import com.mojang.serialization.MapCodec;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -27,7 +26,7 @@ public final class CuneiformBlock extends HorizontalDirectionalBlock {
     public static final IntegerProperty ROW = IntegerProperty.create("row", 0, 2);
 
     public CuneiformBlock(Properties properties) {
-        super(properties);
+        super(properties.pushReaction(net.minecraft.world.level.material.PushReaction.PUSH_PULL));
         registerDefaultState(stateDefinition.any().setValue(FACING, Direction.NORTH)
                 .setValue(COLUMN, 1).setValue(ROW, 0));
     }
@@ -95,6 +94,7 @@ public final class CuneiformBlock extends HorizontalDirectionalBlock {
     protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos,
                                                boolean movedByPiston) {
         super.affectNeighborsAfterRemoval(state, level, pos, movedByPiston);
+        if (movedByPiston) return;
         Direction facing = state.getValue(FACING);
         BlockPos anchor = anchorPos(pos, state);
         List<BlockPos> removed = new ArrayList<>();
@@ -127,3 +127,4 @@ public final class CuneiformBlock extends HorizontalDirectionalBlock {
         return List.of();
     }
 }
+
