@@ -14,6 +14,9 @@ public final class ArenaSpell extends Entity {
  private static final EntityDataAccessor<Boolean> TORNADO=SynchedEntityData.defineId(ArenaSpell.class,EntityDataSerializers.BOOLEAN);
  private final List<ArenaRat> carried=new ArrayList<>();
  private final Map<UUID,Integer> captured=new HashMap<>(),released=new HashMap<>();
+ private Vec3 beckonTarget;private long beckonUntil;
+ public boolean belongsTo(UUID id){return id.equals(owner);}
+ public void beckon(Vec3 spot){beckonTarget=spot;beckonUntil=level().getGameTime()+5;}
  private UUID owner;private Vec3 origin;private Vec3 drift=Vec3.ZERO;
  public ArenaSpell(EntityType<? extends ArenaSpell> type,Level level){super(type,level);noPhysics=true;}
  public boolean tornado(){return entityData.get(TORNADO);}
@@ -55,8 +58,10 @@ public final class ArenaSpell extends Entity {
    }
   }else{
    if(age>=ArenaSpellMath.TORNADO_TICKS){for(ArenaRat rat:carried)if(rat.isAlive())rat.scatter(this);carried.clear();discard();return;}
+   boolean guided=beckonTarget!=null&&l.getGameTime()<=beckonUntil;
+   if(guided){Vec3 delta=beckonTarget.subtract(position()).multiply(1,0,1);drift=delta.length()>.12?delta.normalize().scale(.07):Vec3.ZERO;}
    Vec3 next=position().add(drift);
-   if(!zone.box().isInside(net.minecraft.core.BlockPos.containing(next))||next.distanceToSqr(origin)>ArenaSpellMath.TORNADO_RANGE*ArenaSpellMath.TORNADO_RANGE)drift=drift.scale(-1);
+   if(!zone.box().isInside(net.minecraft.core.BlockPos.containing(next))||(!guided&&next.distanceToSqr(origin)>ArenaSpellMath.TORNADO_RANGE*ArenaSpellMath.TORNADO_RANGE))drift=drift.scale(-1);
    else {
     var hit=l.clip(new ClipContext(next.add(0,2,0),next.add(0,-3,0),ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,this));
     if(hit.getType()==HitResult.Type.BLOCK&&Math.abs(hit.getLocation().y-getY())<1.2)setPos(next.x,hit.getLocation().y+.06,next.z);

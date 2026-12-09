@@ -58,28 +58,28 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.storage.loot.LootTable;
 
-/** Server-thread-only, bounded marker-based dungeon planning and placement. */
+/** Bounded planning with server-thread world validation and placement. */
 public final class SchizmDungeonGenerator {
     /** Sends placed states to clients without onPlace, neighbor, wire-shape, or redstone updates. */
     private static final int QUIET_STRUCTURE_FLAGS = Block.UPDATE_CLIENTS
             | Block.UPDATE_KNOWN_SHAPE
             | Block.UPDATE_SKIP_SHAPE_UPDATE_ON_WIRE
             | Block.UPDATE_SKIP_ON_PLACE;
-    public static final int ADDITIONAL_ROOMS = 40;
+    public static final int ADDITIONAL_ROOMS = 50;
     // Does not include the spawn room, which already requires an exit.
     public static final int FIRST_ROOMS_WITH_EXITS = 15;
     public static final int FAILED_SEARCHES_PER_EXIT = 5;
     public static final int DEAD_END_ATTEMPTS_PER_EXIT = 18;
     public static final int MAX_LOOP_ROOMS = 15;
-    public static final int MAX_SUCCESSFUL_LOOPS = 7;
-    public static final int MAX_LOOP_PAIR_ATTEMPTS = 64;
-    public static final int MAX_LOOP_SEARCH_NODES_PER_PAIR = 5_000;
-    public static final int MAX_LOOP_BEAM_WIDTH = 256;
+    public static final int MAX_SUCCESSFUL_LOOPS = 9;
+    public static final int MAX_LOOP_PAIR_ATTEMPTS = 24;
+    public static final int MAX_LOOP_SEARCH_NODES_PER_PAIR = 2_000;
+    public static final int MAX_LOOP_BEAM_WIDTH = 96;
     public static final int MAX_LOOP_PATHS_PER_FRONTIER = 3;
     public static final int MAX_LOOP_CANDIDATES = 64;
     public static final int MAX_LOOP_CANDIDATES_PER_PAIR = 3;
-    public static final int MAX_LOOP_SELECTION_NODES = 100_000;
-    public static final int MAX_ROOM_WIDTH = 64;
+    public static final int MAX_LOOP_SELECTION_NODES = 20_000;
+    public static final int MAX_ROOM_WIDTH = 128;
     public static final int MAX_ROOM_HEIGHT = 128;
     private static final String GRAND_ROOM_TAG = "grand";
     private static final float GRAND_RIDER_CHANCE = 0.15F;
@@ -130,11 +130,26 @@ public final class SchizmDungeonGenerator {
         public BlockPos startExit() { return start.exits.getFirst().local; }
     }
 
+    private record RoomKey(DungeonRoomConfig.Entry entry, boolean start, StructureTemplate template) {}
+    private static Object resources;
+    private static DungeonRoomConfig cachedConfig;
+    private static final Map<RoomKey,Room> ROOMS = new HashMap<>();
+    private static final Map<StructureTemplate,Map<Rotation,BoundingBox>> BOUNDS = new java.util.concurrent.ConcurrentHashMap<>();
+    static void invalidateCaches() { resources=null; cachedConfig=null; ROOMS.clear(); BOUNDS.clear(); TemplateSlices.clear(); }
+    private static void resourceCache(ServerLevel level) {
+        Object current=level.getServer().getResourceManager();
+        if(resources!=current){invalidateCaches();resources=current;}
+    }
+    private static DungeonRoomConfig configuration(ServerLevel level) throws java.io.IOException {
+        resourceCache(level);
+        if(cachedConfig==null)try(var reader=level.getServer().getResourceManager().openAsReader(Shamaschizm.id("dungeon/rooms.json"))){cachedConfig=DungeonRoomConfig.read(reader);}
+        return cachedConfig;
+    }
     /** Called once per new dungeon; existing saved destinations bypass configuration loading. */
     public static Prepared prepare(ServerLevel level, int bottomY, long seed) {
-        try (var reader = level.getServer().getResourceManager()
-                .openAsReader(Shamaschizm.id("dungeon/rooms.json"))) {
-            DungeonRoomConfig config = DungeonRoomConfig.read(reader);
+        long started=System.nanoTime();
+        try {
+            DungeonRoomConfig config = configuration(level);
             List<Room> starts = new ArrayList<>();
             List<Double> weights = new ArrayList<>();
             for (var entry : config.spawnRooms()) {
@@ -148,12 +163,22 @@ public final class SchizmDungeonGenerator {
                 if(entry.template().equals("shamaschizm:entrance2") || entry.template().equals("shamaschizm:arena2") || entry.template().equals("shamaschizm:arena1"))continue;
                 choices.add(load(level, entry, false));
             }
+            Shamaschizm.LOGGER.info("Schizm template preparation: {} ms, {} choices",(System.nanoTime()-started)/1_000_000,choices.size());
             return new Prepared(config, starts.get(selected), choices);
         } catch (Exception exception) {
             Shamaschizm.LOGGER.error("Schizm dungeon configuration/templates invalid: {}", exception.toString());
             return null;
         }
     }
+
+    private static final class Planning {
+        int stageBase;
+        final Set<Placed> closed = new HashSet<>();
+        OpenExit protectedExit;
+        final Map<Long,Boolean> solidSections = new HashMap<>();
+    }
+    private static final ThreadLocal<Planning> PLANNING = new ThreadLocal<>();
+    private static int stageSize(List<Placed> layout){var p=PLANNING.get();return layout.size()-(p==null?0:p.stageBase);}
 
     private SchizmDungeonGenerator() {}
 
@@ -171,16 +196,29 @@ public final class SchizmDungeonGenerator {
     }
 
     private static Placed placed(Room room, BlockPos origin, Rotation rotation) {
-        return new Placed(room, origin, rotation, room.template.getBoundingBox(settings(rotation), origin));
+        var rotations=BOUNDS.get(room.template);
+        var b=rotations==null?room.template.getBoundingBox(settings(rotation),BlockPos.ZERO):rotations.get(rotation);
+        return new Placed(room, origin, rotation, new BoundingBox(b.minX()+origin.getX(),b.minY()+origin.getY(),b.minZ()+origin.getZ(),b.maxX()+origin.getX(),b.maxY()+origin.getY(),b.maxZ()+origin.getZ()));
     }
 
     private static Room load(ServerLevel level, DungeonRoomConfig.Entry entry, boolean start) {
+        WorkerInput worker=WORKER.get();
+        if(worker!=null)return worker.rooms.get(new LoadKey(entry,start));
+        resourceCache(level);
         String name = entry.template();
         StructureTemplate template = level.getStructureTemplateManager().get(Identifier.parse(name))
                 .orElseThrow(() -> new IllegalArgumentException("Missing structure: " + name));
-        return loadTemplate(level,entry,start,template);
+        RoomKey key=new RoomKey(entry,start,template);
+        Room cached=ROOMS.get(key);
+        if(cached==null){cached=loadTemplate(level,entry,start,template);ROOMS.put(key,cached);}
+        return cached;
     }
     private static Room loadTemplate(ServerLevel level,DungeonRoomConfig.Entry entry,boolean start,StructureTemplate template){
+        BOUNDS.computeIfAbsent(template,t->{
+            Map<Rotation,BoundingBox> bounds=new java.util.EnumMap<>(Rotation.class);
+            for(Rotation r:Rotation.values())bounds.put(r,t.getBoundingBox(settings(r),BlockPos.ZERO));
+            return Map.copyOf(bounds);
+        });
         String name=entry.template();
         var size = template.getSize();
         if (size.getX() < 3 || size.getZ() < 3 || size.getY() < 3
@@ -265,7 +303,7 @@ public final class SchizmDungeonGenerator {
     }
 
     private static boolean hasEarlyBranch(List<Placed> layout) {
-        return layout.stream().limit(5).anyMatch(room -> room.room.exits.size() > 2);
+        return layout.stream().skip(PLANNING.get()==null?0:PLANNING.get().stageBase+1).limit(4).anyMatch(room -> room.room.exits.size() > 2) || (PLANNING.get()!=null&&PLANNING.get().stageBase==0&&layout.getFirst().room.exits.size()>2);
     }
 
     /** Bounded weighted search of the first five rooms; failed branches change no world blocks. */
@@ -273,7 +311,7 @@ public final class SchizmDungeonGenerator {
                                            List<OpenExit> frontier, Prepared prepared,
                                            Random random, BlockPos center, int[] budget) {
         if (hasEarlyBranch(layout)) return true;
-        if (layout.size() >= 5 || frontier.isEmpty() || budget[0] <= 0) return false;
+        if (stageSize(layout) >= 5 || frontier.isEmpty() || budget[0] <= 0) return false;
         List<OpenExit> exits = new ArrayList<>(frontier);
         Collections.shuffle(exits, random);
         for (OpenExit exit : exits) {
@@ -284,7 +322,7 @@ public final class SchizmDungeonGenerator {
                 if (room.name.equals("shamaschizm:garden1")) continue;
                 Placed candidate = attach(room, exit);
                 if (candidate == null || candidate.room.exits.isEmpty()) continue;
-                if (layout.size() == 4 && candidate.room.exits.size() <= 2) continue;
+                if (stageSize(layout) == 4 && candidate.room.exits.size() <= 2) continue;
                 double weight = prepared.config.weight(room.entry, candidate.box.minY(), exit.parent.room.entry.tag());
                 if (weight > 0) { candidates.add(candidate); weights.add(weight); }
             }
@@ -341,14 +379,33 @@ public final class SchizmDungeonGenerator {
     }
 
     private static boolean untouched(ServerLevel level, BoundingBox box) {
+        WorkerInput worker=WORKER.get();
+        if(worker!=null)return worker.check.apply(box);
+        return untouchedWorld(level,box);
+    }
+    static boolean untouchedWorld(ServerLevel level, BoundingBox box) {
         if (box.minY() < level.getMinY() || box.maxY() > level.getMaxY()
                 || !level.getWorldBorder().isWithinBounds(new BlockPos(box.minX(), box.minY(), box.minZ()))
                 || !level.getWorldBorder().isWithinBounds(new BlockPos(box.maxX(), box.maxY(), box.maxZ()))) return false;
-        for (BlockPos p : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(),
-                box.maxX(), box.maxY(), box.maxZ())) {
-            BlockState state = level.getBlockState(p);
-            if ((!state.is(SchizmStoneRegistration.SCHIZM_STONE) && !state.is(Blocks.STONE))
-                    || level.getBlockEntity(p) != null) return false;
+        Planning planning=PLANNING.get();
+        for(int cx=box.minX()>>4;cx<=box.maxX()>>4;cx++)for(int cz=box.minZ()>>4;cz<=box.maxZ()>>4;cz++){
+            var chunk=level.getChunk(cx,cz);
+            for(BlockPos pos:chunk.getBlockEntities().keySet())if(box.isInside(pos))return false;
+            for(int sy=box.minY()>>4;sy<=box.maxY()>>4;sy++){
+                int sectionIndex=level.getSectionIndex(sy<<4);
+                if(sectionIndex<0||sectionIndex>=chunk.getSections().length)return false;
+                var section=chunk.getSection(sectionIndex);
+                long key=net.minecraft.core.SectionPos.asLong(cx,sy,cz);
+                Boolean solid=planning==null?null:planning.solidSections.get(key);
+                if(solid==null){solid=!section.maybeHas(state->!state.is(SchizmStoneRegistration.SCHIZM_STONE)&&!state.is(Blocks.STONE));if(planning!=null)planning.solidSections.put(key,solid);}
+                if(solid)continue;
+                for(int y=Math.max(box.minY(),sy<<4);y<=Math.min(box.maxY(),(sy<<4)+15);y++)
+                for(int x=Math.max(box.minX(),cx<<4);x<=Math.min(box.maxX(),(cx<<4)+15);x++)
+                for(int z=Math.max(box.minZ(),cz<<4);z<=Math.min(box.maxZ(),(cz<<4)+15);z++){
+                    BlockState state=section.getBlockState(x&15,y&15,z&15);
+                    if(!state.is(SchizmStoneRegistration.SCHIZM_STONE)&&!state.is(Blocks.STONE))return false;
+                }
+            }
         }
         return true;
     }
@@ -360,78 +417,18 @@ public final class SchizmDungeonGenerator {
     }
 
     public static Result generate(ServerLevel level, BlockPos origin, Prepared prepared) {
-        return generatePlan(level, origin, prepared, true);
+        Planning previous=PLANNING.get();PLANNING.set(new Planning());
+        long started=System.nanoTime();
+        try{return generatePlan(level, origin, prepared, true);}
+        finally{Shamaschizm.LOGGER.info("Schizm generation until entry ready: {} ms",(System.nanoTime()-started)/1_000_000);if(previous==null)PLANNING.remove();else PLANNING.set(previous);}
     }
 
     private static Result generatePlan(ServerLevel level, BlockPos origin, Prepared prepared,
                                        boolean allowCyanFallback) {
-        Random random = new Random(level.getSeed() ^ origin.asLong());
-        List<Placed> layout = new ArrayList<>();
-        List<OpenExit> frontier = new ArrayList<>();
-        Placed first = placed(prepared.start, origin, Rotation.NONE);
-        if (prepared.config.weight(prepared.start.entry, first.box.minY(), null) <= 0) return new Result(false, 0);
-        if (!untouched(level, first.box)) return new Result(false, 0);
-        layout.add(first);
-        addExits(first, frontier);
-        List<OpenExit> blocked = new ArrayList<>();
-        Map<OpenExit, Integer> failures = new HashMap<>();
-        Map<OpenExit, List<Room>> triedRooms = new HashMap<>();
-        BlockPos reservationCenter = origin.offset(prepared.startExit());
-        // The spawn room counts as room one. Plan a valid early branch before
-        // committing any blocks, backtracking instead of accepting a bad prefix.
-        if (!planEarlyBranch(level, layout, frontier, prepared, random, reservationCenter, new int[] {512})) {
-            Shamaschizm.LOGGER.warn("Dungeon planning failed: no fitting positive-weight room with at least three red markers within the first five rooms (including spawn), within the search budget");
-            return new Result(false, 0);
-        }
-        OpenExit lastFailedExit = null;
-        while (layout.size() - 1 < ADDITIONAL_ROOMS && !frontier.isEmpty()) {
-            OpenExit exit = removeRandomExit(frontier, lastFailedExit, random);
-            Placed next = chooseRoom(level, exit, layout, prepared, random, reservationCenter,
-                    triedRooms.computeIfAbsent(exit, key -> new ArrayList<>()));
-            if (next == null) {
-                lastFailedExit = exit;
-                // Keep the connection available while trying other exits/room choices.
-                // One weighted random room per attempt; switch exits on failure.
-                if (failures.merge(exit, 1, Integer::sum) < FAILED_SEARCHES_PER_EXIT) {
-                    frontier.add(exit);
-                } else {
-                    // Garden geometry may still fit this connection.
-                    failures.remove(exit);
-                    triedRooms.remove(exit);
-                    blocked.add(exit);
-                }
-            } else {
-                lastFailedExit = null;
-                failures.remove(exit);
-                triedRooms.remove(exit);
-                layout.add(next);
-                addExits(next, frontier);
-            }
-        }
-        boolean mainTargetReached = layout.size() - 1 == ADDITIONAL_ROOMS;
-        if (net.beamex.shamaschizm.experimental.ExperimentalSettings.get(level).allRelics()) {
-            tryAllRelics(level, layout, prepared, random, reservationCenter);
-            frontier.clear();
-            frontier.addAll(remainingExits(layout));
-            blocked.clear();
-        }
-        if (mainTargetReached) {
-            frontier.addAll(blocked);
-            tryGarden(level, layout, frontier, prepared, random, reservationCenter);
-        }
-        int beforeCyan = layout.size();
-        if (!completeCyanConnections(level, layout, prepared, random, reservationCenter)) {
-            // No blocks have been placed. Do not regenerate this identical impossible
-            // layout on every portal touch: allow exactly one normal-only fallback.
-            Prepared fallback = ordinaryFallback(prepared, allowCyanFallback);
-            if (fallback != null) {
-                Shamaschizm.LOGGER.warn("Dungeon at {}: cyan pairing exhausted; planning once without optional cyan rooms", origin);
-                return generatePlan(level, origin, fallback, false);
-            }
-            Shamaschizm.LOGGER.warn("Dungeon at {} stopped before placement: a required cyan-to-cyan connection cannot fit", origin);
-            return new Result(false, 0);
-        }
-        if (layout.size() != beforeCyan) capRemainingExits(level, layout, prepared, random, reservationCenter);
+        Plan plan=plan(level,origin,prepared,allowCyanFallback);
+        if(plan==null)return new Result(false,0);
+        List<Placed> layout=plan.layout;Random random=plan.random;
+        long placementStarted=System.nanoTime();
         PendingBuild build=new PendingBuild(level,origin,layout);
         List<Placed> initialRooms=new ArrayList<>();
         try {
@@ -449,10 +446,137 @@ public final class SchizmDungeonGenerator {
             return new Result(false,0);
         }
         build.sealFrontiers(level);
+        registerRouteLocks(level,layout);
+        if(build.done.cardinality()==layout.size()){finishRoute(level,layout);build.routeFinalized=true;}
         if(build.done.cardinality()<layout.size())DungeonBuildQueue.get(level).add(Long.toUnsignedString(origin.asLong()),build);
-        Shamaschizm.LOGGER.info("Schizm staged dungeon at {}: {} rooms ready, {} planned",origin,initialRooms.size(),layout.size());
+        Shamaschizm.LOGGER.info("Schizm staged dungeon at {}: {} rooms ready, {} planned; snapshot/initial placement {} ms",origin,initialRooms.size(),layout.size(),(System.nanoTime()-placementStarted)/1_000_000);
         return new Result(true,layout.size()-1);
     }
+    static List<BoundingBox> boxes(Plan plan){return plan.layout.stream().map(Placed::box).toList();}
+    static String fingerprint(ServerLevel level){
+        try{
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            var config=configuration(level);
+            StringBuilder canonical=new StringBuilder("two-stage-optimization-v1:").append(config.sameTagMultiplier());
+            config.tags().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e->canonical.append(e.getKey()).append(e.getValue()));
+            canonical.append(config.spawnRooms()).append(config.rooms());
+            digest.update(canonical.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var names=new java.util.TreeSet<String>();config.spawnRooms().forEach(e->names.add(e.template()));config.rooms().forEach(e->names.add(e.template()));
+            names.addAll(List.of("shamaschizm:arena1","shamaschizm:entrance2","shamaschizm:arena2","shamaschizm:garden1"));
+            try(var out=new java.io.DataOutputStream(new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(),digest))){
+                for(String name:names){out.writeUTF(name);var template=level.getStructureTemplateManager().get(Identifier.parse(name)).orElseThrow();net.minecraft.nbt.NbtIo.write(template.save(new net.minecraft.nbt.CompoundTag()),out);}
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        }catch(Exception ex){throw new IllegalStateException("Cannot fingerprint room resources",ex);}
+    }
+    record Plan(BlockPos origin,List<Placed> layout,Random random) {}
+    private record LoadKey(DungeonRoomConfig.Entry entry,boolean start) {}
+    private record WorkerInput(long seed,boolean allRelics,Map<LoadKey,Room> rooms,
+            java.util.function.Function<BoundingBox,Boolean> check) {}
+    private static final ThreadLocal<WorkerInput> WORKER=new ThreadLocal<>();
+    static java.util.function.Supplier<Plan> planner(ServerLevel level,BlockPos origin,Prepared prepared,
+            java.util.function.Function<BoundingBox,Boolean> check) {
+        Map<LoadKey,Room> rooms=new HashMap<>();
+        String tag=prepared.start.entry.tag();
+        for(String name:List.of("arena1","entrance2","arena2","garden1")){
+            var entry=new DungeonRoomConfig.Entry("shamaschizm:"+name,tag,1.0);
+            rooms.put(new LoadKey(entry,false),load(level,entry,false));
+        }
+        var input=new WorkerInput(level.getSeed(),net.beamex.shamaschizm.experimental.ExperimentalSettings.get(level).allRelics(),Map.copyOf(rooms),check);
+        return ()->{
+            WORKER.set(input);PLANNING.set(new Planning());
+            try{return plan(null,origin,prepared,true);}
+            finally{WORKER.remove();PLANNING.remove();}
+        };
+    }
+    static DungeonBuildQueue.Work deferred(ServerLevel level,Plan plan){
+        var build=new PendingBuild(level,plan.origin,plan.layout);build.done.clear();build.initialRandomState=((DungeonRandom)plan.random).checkpoint();build.deferredInitial=true;build.entryFinalized=false;return build;
+    }
+    private static Plan plan(ServerLevel level,BlockPos origin,Prepared prepared,boolean allowCyanFallback){
+        long planStarted=System.nanoTime();
+        Random random = new DungeonRandom((WORKER.get()==null?level.getSeed():WORKER.get().seed) ^ origin.asLong());
+        List<Placed> layout = new ArrayList<>();
+        List<OpenExit> frontier = new ArrayList<>();
+        Placed first = placed(prepared.start, origin, Rotation.NONE);
+        if (prepared.config.weight(prepared.start.entry, first.box.minY(), null) <= 0) return null;
+        if (!untouched(level, first.box)) return null;
+        layout.add(first);
+        addExits(first, frontier);
+        BlockPos reservationCenter = origin.offset(prepared.startExit());
+        boolean planned=false;
+        try{planned=planProgression(level,layout,frontier,prepared,random,reservationCenter);}
+        catch(IllegalArgumentException ex){Shamaschizm.LOGGER.error("Required arena route invalid: {}",ex.toString());}
+        if(!planned){
+            Prepared fallback=ordinaryFallback(prepared,allowCyanFallback);
+            if(fallback!=null){PLANNING.set(new Planning());return plan(level,origin,fallback,false);}
+            Shamaschizm.LOGGER.warn("Dungeon progression could not fit within bounded route search; no blocks placed at {}",origin);
+            return null;
+        }
+        Shamaschizm.LOGGER.info("Schizm progression planned: {} total rooms including routes, loops and caps in {} ms",layout.size(),(System.nanoTime()-planStarted)/1_000_000);
+        return new Plan(origin,List.copyOf(layout),random);
+    }
+    /** Two normal branching sections, separated by the one-exit Stylite arena. */
+    private static boolean planProgression(ServerLevel level,List<Placed> layout,List<OpenExit> frontier,
+            Prepared prepared,Random random,BlockPos center){
+        Planning state=PLANNING.get();String tag=prepared.start.entry.tag();
+        Room arena1=load(level,new DungeonRoomConfig.Entry("shamaschizm:arena1",tag,1.0),false);
+        if(arena1.exits.size()!=1)throw new IllegalArgumentException("arena1 must have one exit");
+        List<Room> ending=arenaRoute(level,tag); // entrance2 -> arena2 -> garden1
+        for(int stage=0;stage<2;stage++){
+            if(!planEarlyBranch(level,layout,frontier,prepared,random,center,new int[]{512}))return false;
+            if(!growSection(level,layout,frontier,prepared,random,center,25))return false;
+            if(!completeCyanConnections(level,layout,prepared,random,center))return false;
+            if(stage==1&&(WORKER.get()==null?net.beamex.shamaschizm.experimental.ExperimentalSettings.get(level).allRelics():WORKER.get().allRelics)){
+                tryAllRelics(level,layout,prepared,random,center);
+                if(!completeCyanConnections(level,layout,prepared,random,center))return false;
+            }
+            List<Placed> route=findRoute(level,layout,remainingExits(layout),stage==0?List.of(arena1):ending,prepared,random,center);
+            if(route==null)return false;
+            Placed last=route.getLast();layout.addAll(route);
+            if(!completeCyanConnections(level,layout,prepared,random,center))return false;
+            OpenExit next=null;
+            if(stage==0){var exits=new ArrayList<OpenExit>();addExits(last,exits);next=exits.getFirst();}
+            state.protectedExit=next;
+            tryLargeLoop(level,layout,prepared,random,center);
+            if(!completeCyanConnections(level,layout,prepared,random,center))return false;
+            capRemainingExits(level,layout,prepared,random,center);
+            // Old exits can never be reused by later sections, including failed cap placements.
+            state.closed.addAll(layout);state.protectedExit=null;
+            if(stage==0){state.closed.remove(last);// Include the arena as the new root, but do not count old-section caps/loops.
+                state.stageBase=layout.size()-1;frontier.clear();frontier.add(next);}
+        }
+        return true;
+    }
+    private static boolean growSection(ServerLevel level,List<Placed> layout,List<OpenExit> frontier,
+            Prepared prepared,Random random,BlockPos center,int rooms){
+        var failures=new HashMap<OpenExit,Integer>();var tried=new HashMap<OpenExit,List<Room>>();OpenExit last=null;
+        while(stageSize(layout)-1<rooms&&!frontier.isEmpty()){
+            OpenExit exit=removeRandomExit(frontier,last,random);
+            Placed next=chooseRoom(level,exit,layout,prepared,random,center,tried.computeIfAbsent(exit,k->new ArrayList<>()));
+            if(next==null){last=exit;if(failures.merge(exit,1,Integer::sum)<FAILED_SEARCHES_PER_EXIT)frontier.add(exit);}
+            else{last=null;layout.add(next);addExits(next,frontier);}
+        }
+        return stageSize(layout)-1>=rooms;
+    }
+    /** Same lowest-exit/weighted extension search as garden routes, with a finite total budget. */
+    private static List<Placed> findRoute(ServerLevel level,List<Placed> layout,List<OpenExit> roots,List<Room> ending,
+            Prepared prepared,Random random,BlockPos center){
+        int budget=128;
+        while(!roots.isEmpty()&&budget>0){
+            var branch=new ArrayList<OpenExit>();branch.add(removeLowest(roots));
+            var failures=new HashMap<OpenExit,Integer>();var tried=new HashMap<OpenExit,List<Room>>();OpenExit last=null;
+            int rootBudget=32;
+            while(!branch.isEmpty()&&rootBudget-->0&&budget-->0){
+                OpenExit exit=last==null?removeLowest(branch):removeRandomExit(branch,last,random);
+                List<Placed> route=planEnding(level,ending,exit,layout,center);if(route!=null)return route;
+                Placed next=chooseRoom(level,exit,layout,prepared,random,center,tried.computeIfAbsent(exit,k->new ArrayList<>()));
+                if(next!=null){last=null;layout.add(next);addExits(next,branch);}
+                else{last=exit;if(failures.merge(exit,1,Integer::sum)<FAILED_SEARCHES_PER_EXIT)branch.add(exit);}
+            }
+        }
+        return null;
+    }
+
     private static void finishRooms(ServerLevel level,List<Placed> selected,List<Placed> layout,Random random,boolean initial){
         // Structure placement deliberately skips onPlace and neighbor updates. Correct
         // every generated portal component explicitly without waking redstone.
@@ -511,14 +635,6 @@ public final class SchizmDungeonGenerator {
                 }
             }
         }
-        for(Placed arena:selected)if(arena.room.name.equals("shamaschizm:arena2")){
-            List<OpenExit> exits=new ArrayList<>();addExits(arena,exits);
-            for(Placed garden:selected)if(garden.room.name.equals("shamaschizm:garden1")){
-                BlockPos doorway=garden.origin.offset(rotate(garden.room.entrance,garden.rotation));
-                if(exits.stream().anyMatch(e->e.position.equals(doorway)))
-                    net.beamex.shamaschizm.experimental.BossGardenLocks.get(level).add(level,arena.box,garden.box,doorway);
-            }
-        }
         int piles=0;
         for(Placed room:selected) piles+=net.beamex.shamaschizm.bones.BonePileDecoration.decorate(level,room.box,random,p->ownsPosition(layout,room,p));
         if(initial&&piles==0)for(Placed room:selected){
@@ -526,7 +642,21 @@ public final class SchizmDungeonGenerator {
             if(piles>0)break;
         }
         Shamaschizm.LOGGER.info("Schizm bone decoration: {} piles placed in {} completed rooms",piles,selected.size());
-        if(initial)spawnRouteElves(level, layout);
+
+    }
+
+    private static void registerRouteLocks(ServerLevel level,List<Placed> layout){
+        for(Placed arena:layout)if(arena.room.name.equals("shamaschizm:arena2")){
+            List<OpenExit> exits=new ArrayList<>();addExits(arena,exits);
+            for(Placed garden:layout)if(garden.room.name.equals("shamaschizm:garden1")){
+                BlockPos doorway=garden.origin.offset(rotate(garden.room.entrance,garden.rotation));
+                if(exits.stream().anyMatch(e->e.position.equals(doorway)))
+                    net.beamex.shamaschizm.experimental.BossGardenLocks.get(level).add(level,arena.box,garden.box,doorway);
+            }
+        }
+    }
+    private static void finishRoute(ServerLevel level,List<Placed> layout){
+        registerRouteLocks(level,layout);spawnRouteElves(level,layout);
     }
 
     /** Breadth-first traversal counts rooms equally, including red-to-red loop links. */
@@ -849,7 +979,7 @@ public final class SchizmDungeonGenerator {
             if (candidate == null) continue;
             if (deadEndOnly) {
                 if (!candidate.room.exits.isEmpty()) continue;
-            } else if (layout.size() - 1 < FIRST_ROOMS_WITH_EXITS && candidate.room.exits.isEmpty()) continue;
+            } else if (stageSize(layout) - 1 < FIRST_ROOMS_WITH_EXITS && candidate.room.exits.isEmpty()) continue;
             double weight = prepared.config.weight(room.entry, candidate.box.minY(), exit.parent.room.entry.tag());
             if (weight > 0) {
                 candidates.add(candidate);
@@ -1040,6 +1170,8 @@ public final class SchizmDungeonGenerator {
             }
         }
         open.removeIf(exit -> joined.contains(new Connection(exit.position, exit.outward, exit.cyan)));
+        Planning planning=PLANNING.get();
+        if(planning!=null)open.removeIf(exit->planning.closed.contains(exit.parent)||exit.equals(planning.protectedExit));
         return open;
     }
 
@@ -1649,7 +1781,10 @@ public final class SchizmDungeonGenerator {
         final java.util.BitSet done;
         final Map<BlockPos,Seal> seals=new java.util.LinkedHashMap<>();
         final String definition;
-        int current=-1,slice=0;
+        int current=-1,slice=0;boolean routeFinalized;
+        boolean deferredInitial,entryFinalized=true;
+        long initialRandomState=-1;
+        java.util.BitSet required;
         String cachedSeals;
         private static final class Seal {
             BlockState desired;final BlockState cover;
@@ -1657,7 +1792,7 @@ public final class SchizmDungeonGenerator {
         }
         PendingBuild(ServerLevel level,BlockPos origin,List<Placed> layout){
             this.origin=origin;this.layout=List.copyOf(layout);done=initialRooms(layout);
-            definition=definition();
+            required=(java.util.BitSet)done.clone();definition=definition();
         }
         PendingBuild(ServerLevel level,String saved,String definition){
             this.definition=definition;
@@ -1679,6 +1814,12 @@ public final class SchizmDungeonGenerator {
             var state=com.google.gson.JsonParser.parseString(saved).getAsJsonObject();done=new java.util.BitSet();
             for(var element:state.getAsJsonArray("done"))done.set(element.getAsInt());
             current=state.get("current").getAsInt();slice=state.get("slice").getAsInt();
+            deferredInitial=state.has("deferredInitial")&&state.get("deferredInitial").getAsBoolean();
+            entryFinalized=!state.has("entryFinalized")||state.get("entryFinalized").getAsBoolean();
+            required=initialRooms(layout);
+            initialRandomState=state.has("initialRandomState")?state.get("initialRandomState").getAsLong():-1;
+            // Old jobs already spawned elves and registered locks in their initial batch.
+            routeFinalized=!state.has("routeFinalized")||state.get("routeFinalized").getAsBoolean();
             for(var element:state.getAsJsonArray("seals")){
                 var record=element.getAsJsonArray();
                 seals.put(BlockPos.of(record.get(0).getAsLong()),new Seal(
@@ -1691,11 +1832,7 @@ public final class SchizmDungeonGenerator {
             var meta=new com.google.gson.JsonObject();meta.addProperty("origin",origin.asLong());
             var templates=new com.google.gson.JsonObject();var rooms=new com.google.gson.JsonArray();
             for(Placed p:layout){
-                if(!templates.has(p.room.name))try{
-                    var bytes=new java.io.ByteArrayOutputStream();
-                    net.minecraft.nbt.NbtIo.writeCompressed(p.room.template.save(new net.minecraft.nbt.CompoundTag()),bytes);
-                    templates.addProperty(p.room.name,java.util.Base64.getEncoder().encodeToString(bytes.toByteArray()));
-                }catch(java.io.IOException ex){throw new IllegalStateException("Cannot snapshot planned template",ex);}
+                if(!templates.has(p.room.name))templates.addProperty(p.room.name,TemplateSlices.snapshot(p.room.template));
                 var item=new com.google.gson.JsonObject();item.addProperty("name",p.room.name);item.addProperty("tag",p.room.entry.tag());item.addProperty("weight",p.room.entry.weight());
                 item.addProperty("pos",p.origin.asLong());item.addProperty("rotation",p.rotation.ordinal());
                 item.addProperty("cyan",p.room.cyan!=null&&p.room.cyan.equals(p.room.entrance));rooms.add(item);
@@ -1705,7 +1842,7 @@ public final class SchizmDungeonGenerator {
         @Override public String snapshot(){
             var state=new com.google.gson.JsonObject();var ready=new com.google.gson.JsonArray();
             for(int i=done.nextSetBit(0);i>=0;i=done.nextSetBit(i+1))ready.add(i);
-            state.add("done",ready);state.addProperty("current",current);state.addProperty("slice",slice);
+            state.addProperty("initialRandomState",initialRandomState);state.addProperty("deferredInitial",deferredInitial);state.addProperty("entryFinalized",entryFinalized);state.add("done",ready);state.addProperty("current",current);state.addProperty("slice",slice);state.addProperty("routeFinalized",routeFinalized);
             if(cachedSeals==null){
                 var barriers=new com.google.gson.JsonArray();seals.forEach((p,s)->{
                     var a=new com.google.gson.JsonArray();a.add(p.asLong());
@@ -1731,10 +1868,10 @@ public final class SchizmDungeonGenerator {
                 int a=queue.removeFirst();order.add(a);
                 for(int b:neighbors.get(a).stream().sorted().toList())if(parent[b]<0){parent[b]=a;queue.add(b);}
             }
-            var required=existingElfRoute(layout);for(int i=0;i<Math.min(30,order.size());i++)required.set(order.get(i));
+            var required=new java.util.BitSet();for(int i=0;i<Math.min(12,order.size());i++)required.set(order.get(i));
             for(int i=0;i<n;i++){
                 var room=layout.get(i).room;
-                if(!room.portals.isEmpty()||room.cyan!=null||room.name.equals("shamaschizm:entrance2")||room.name.equals("shamaschizm:arena2")||room.name.equals("shamaschizm:arena1")||room.name.equals("shamaschizm:garden1"))required.set(i);
+                if(!room.portals.isEmpty()||room.cyan!=null)required.set(i);
                 // Load the immediate surroundings of portal rooms before allowing remote views.
                 if(!room.portals.isEmpty())for(int neighbor:neighbors.get(i))required.set(neighbor);
             }
@@ -1753,7 +1890,8 @@ public final class SchizmDungeonGenerator {
             var b=room.box;var bounds=new AABB(b.minX(),b.minY(),b.minZ(),b.maxX()+1,b.maxY()+1,b.maxZ()+1);
             var before=new java.util.HashSet<java.util.UUID>();
             for(PlantedSwordEntity sword:level.getEntitiesOfClass(PlantedSwordEntity.class,bounds))before.add(sword.getUUID());
-            if(!room.room.template.placeInWorld(level,room.origin,room.origin,settings,level.getRandom(),QUIET_STRUCTURE_FLAGS))throw new IllegalStateException("Room placement failed: "+room.room.name);
+            StructureTemplate template=clip==null?room.room.template:TemplateSlices.slice(level,room.room.template,room.rotation,room.origin,clip);
+            if(template!=null&&!template.placeInWorld(level,room.origin,room.origin,settings,level.getRandom(),QUIET_STRUCTURE_FLAGS))throw new IllegalStateException("Room placement failed: "+room.room.name);
             for(PlantedSwordEntity sword:level.getEntitiesOfClass(PlantedSwordEntity.class,bounds))if(!before.contains(sword.getUUID()))sword.markGeneratedInRoom();
             // A slice can touch a sealed shared wall. Preserve its intended state and re-cover it before packets flush.
             seals.forEach((pos,seal)->{
@@ -1785,12 +1923,25 @@ public final class SchizmDungeonGenerator {
                 closest=Math.min(closest,dx*dx+dy*dy+dz*dz);
             }return closest;
         }
+        @Override public boolean entryReady(){return entryFinalized;}
         @Override public int step(ServerLevel level){
+            if(deferredInitial&&!entryFinalized){
+                var pending=(java.util.BitSet)required.clone();pending.andNot(done);
+                if(pending.isEmpty()){
+                    List<Placed> initial=new ArrayList<>();for(int i=required.nextSetBit(0);i>=0;i=required.nextSetBit(i+1))initial.add(layout.get(i));
+                    finishRooms(level,initial,layout,initialRandomState<0?new Random(level.getSeed()^origin.asLong()):DungeonRandom.restore(initialRandomState),true);
+                    registerRouteLocks(level,layout);entryFinalized=true;sealFrontiers(level);return 1;
+                }
+            }
             boolean released=level.getGameTime()%20==0&&releaseSeals(level);
-            if(done.cardinality()==layout.size())return seals.isEmpty()?2:released?1:0;
+            if(done.cardinality()==layout.size()){
+                if(!routeFinalized){finishRoute(level,layout);routeFinalized=true;return 1;}
+                return seals.isEmpty()?2:released?1:0;
+            }
             if(current<0){
                 double nearest=Double.POSITIVE_INFINITY;
                 for(int i=0;i<layout.size();i++)if(!done.get(i)){
+                    if(!entryFinalized&&!required.get(i))continue;
                     double distance=distanceSquared(level,layout.get(i).box);
                     if(distance<16*16)continue;
                     if(current<0||distance<nearest){current=i;nearest=distance;}
@@ -1806,10 +1957,10 @@ public final class SchizmDungeonGenerator {
             if(slice>=nx*ny*nz){
                 // Finalizers must see the real markers/vault states, not temporary covers.
                 seals.forEach((pos,seal)->{if(ownsPosition(layout,room,pos))level.setBlock(pos,seal.desired,QUIET_STRUCTURE_FLAGS);});
-                finishRooms(level,List.of(room),layout,new Random(level.getSeed()^room.origin.asLong()),false);
+                if(entryFinalized)finishRooms(level,List.of(room),layout,new Random(level.getSeed()^room.origin.asLong()),false);
                 seals.forEach((pos,seal)->{if(ownsPosition(layout,room,pos)){seal.desired=level.getBlockState(pos);cachedSeals=null;level.setBlock(pos,seal.cover,QUIET_STRUCTURE_FLAGS);}});
                 done.set(current);current=-1;slice=0;
-                sealFrontiers(level);
+                if(entryFinalized)sealFrontiers(level);
             }
             return 1;
         }

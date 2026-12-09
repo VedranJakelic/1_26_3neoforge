@@ -20,7 +20,7 @@ public final class BindingRing extends Entity {
  protected void defineSynchedData(SynchedEntityData.Builder b){b.define(AGE,0);}
  public void tick(){super.tick();if(!(level() instanceof ServerLevel l))return;
   if(owner==null||!(l.getEntity(owner) instanceof net.beamex.shamaschizm.stylite.Stylite boss)||!boss.isAlive()||!boss.aggressive()){discard();return;}
-  int age=entityData.get(AGE);if(age>=ArenaMath.BIND_TICKS){discard();return;}
+  int age=entityData.get(AGE);if(age==0)net.beamex.shamaschizm.stylite.StyliteAudio.binding(l,position());if(age>=ArenaMath.BIND_TICKS){discard();return;}
   double r=ArenaMath.radius(age),next=ArenaMath.radius(age+1);
   for(var p:l.players()){
    if(!p.isAlive()||p.isSpectator()||p.distanceToSqr(position())>100)continue;

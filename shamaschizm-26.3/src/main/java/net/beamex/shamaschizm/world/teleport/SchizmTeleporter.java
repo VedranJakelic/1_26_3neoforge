@@ -16,7 +16,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.phys.Vec3;
-import net.beamex.shamaschizm.world.block.SchizmStoneRegistration;
 
 public final class SchizmTeleporter {
     private static final int SCALE = 8;
@@ -53,94 +52,33 @@ public final class SchizmTeleporter {
         return first.immutable();
     }
 
-    public static void teleportOverworldToSchizm(ServerPlayer player, BlockPos touched) {
-        if (net.beamex.shamaschizm.loading.DungeonLoading.active(player)) return;
-        teleportOverworldToSchizm(player, touched, false);
+    public static void teleportOverworldToSchizm(ServerPlayer player,BlockPos touched){
+        if(net.beamex.shamaschizm.loading.DungeonLoading.active(player))return;
+        ServerLevel target=player.level().getServer().getLevel(Schizm.KEY);if(target==null)return;
+        BlockPos source=canonical((ServerLevel)player.level(),touched);
+        var link=PortalLinks.get(target).source(source);
+        if(link!=null){BlockPos safe=safeNear(target,link.doorway());if(safe!=null)move(player,target,safe);return;}
+        if(generationBlocked(target,source))return;
+        net.beamex.shamaschizm.loading.DungeonLoading.beginAsync(player,()->{
+            var session=net.beamex.shamaschizm.loading.DungeonLoading.session(player);
+            return net.beamex.shamaschizm.world.dungeon.DungeonPreloader.acquire(target,source).handle((arrival,error)->{
+                if(error!=null){generationFailed(player,target,source);throw new java.util.concurrent.CompletionException(error);}
+                if(player.isAlive()&&!player.isRemoved()&&player.level().dimension().equals(Level.OVERWORLD)
+                        &&session.equals(net.beamex.shamaschizm.loading.DungeonLoading.session(player))){
+                    BlockPos safe=safeNear(target,arrival);if(safe!=null)move(player,target,safe);
+                }
+                return (Void)null;
+            });});
     }
 
-    private static void teleportOverworldToSchizm(ServerPlayer player, BlockPos touched, boolean loadingReady) {
-        ServerLevel target = player.level().getServer().getLevel(Schizm.KEY);
-        if (target == null) return;
-        BlockPos source = canonical((ServerLevel) player.level(), touched);
-        PortalLinks data = PortalLinks.get(target);
-        PortalLinks.Link link = data.source(source);
-        if (link == null) {
-            if (generationBlocked(target, source)) return;
-            if (!loadingReady) {
-                net.beamex.shamaschizm.loading.DungeonLoading.begin(player, () -> {
-                    if (!player.isAlive() || !player.level().dimension().equals(Level.OVERWORLD)) return;
-                    try { teleportOverworldToSchizm(player, source, true); }
-                    catch (RuntimeException error) { generationFailed(player, target, source); throw error; }
-                });
-                return;
-            }
-            int y = target.getMaxY() - SchizmDungeonGenerator.MAX_ROOM_HEIGHT;
-            var prepared = SchizmDungeonGenerator.prepare(target, y - 1,
-                    target.getSeed() ^ source.asLong());
-            if (prepared == null) { generationFailed(player, target, source); return; }
-            var template = prepared.startTemplate();
-            var size = template.getSize();
-            int separation = SchizmDungeonGenerator.RESERVATION_RADIUS * 2 + 16;
-            long x = (long) source.getX() * SCALE;
-            long z = (long) source.getZ() * SCALE;
-            // Stay inside the world border including the whole template footprint.
-            int max = (int) Math.min(29_999_000, target.getWorldBorder().getSize() / 2 - separation);
-            int baseX = (int) Math.clamp(x, -max, max);
-            int baseZ = (int) Math.clamp(z, -max, max);
-            BlockPos doorway = new BlockPos(baseX, y, baseZ);
-            // Nearby source portals must not overwrite an existing room. Allocate the nearest free grid cell.
-            boolean free = !data.reserved(doorway, separation) && canUseRoom(target, template, doorway, prepared.startExit());
-            for (int ring = 1; !free && ring <= 128; ring++) {
-                for (int dx = -ring; dx <= ring && !free; dx++) for (int dz = -ring; dz <= ring && !free; dz++) {
-                    if (Math.abs(dx) != ring && Math.abs(dz) != ring) continue;
-                    BlockPos candidate = new BlockPos(baseX + dx * separation, y, baseZ + dz * separation);
-                    if (Math.abs(candidate.getX()) > max || Math.abs(candidate.getZ()) > max) continue;
-                    if (!data.reserved(candidate, separation) && canUseRoom(target, template, candidate, prepared.startExit())) { doorway = candidate; free = true; }
-                }
-            }
-            if (!free) { generationFailed(player, target, source); return; }
-            BlockPos origin = doorway.subtract(prepared.startExit());
-            if (origin.getY() < target.getMinY() || origin.getY() + size.getY() > target.getMaxY() + 1) { generationFailed(player, target, source); return; }
-            var generated = SchizmDungeonGenerator.generate(target, origin, prepared);
-            if (!generated.placed()) { generationFailed(player, target, source); return; }
-            // Prefer a safe tile beside the actual return portal in the new template.
-            BlockPos arrival = null;
-            var portals = template.filterBlocks(origin, new StructurePlaceSettings(), ModBlocks.SCHIZM_PORTAL);
-            for (var portal : portals) {
-                arrival = safeNear(target, portal.pos());
-                if (arrival != null) break;
-            }
-            if (arrival == null) {
-                for (BlockPos p : BlockPos.betweenClosed(origin, origin.offset(size.getX()-1, size.getY()-1, size.getZ()-1))) {
-                    if (safeTile(target, p)) { arrival = p.immutable(); break; }
-                }
-            }
-            // Save even when the template has no usable arrival tile, so retries never regenerate it.
-            link = new PortalLinks.Link(source, arrival != null ? arrival : doorway);
-            data.add(link);
-            if (arrival == null) {
-                Shamaschizm.LOGGER.error("{} has no safe player arrival tile; check its saved air and floor", prepared.startName());
-                return;
-            }
+    /** Search only the entrance template, preserving the original return-portal preference. */
+    public static BlockPos findArrival(ServerLevel target,BlockPos origin,SchizmDungeonGenerator.Prepared prepared){
+        var template=prepared.startTemplate();var size=template.getSize();
+        for(var portal:template.filterBlocks(origin,new StructurePlaceSettings(),ModBlocks.SCHIZM_PORTAL)){
+            BlockPos arrival=safeNear(target,portal.pos());if(arrival!=null)return arrival;
         }
-        BlockPos safe = safeNear(target, link.doorway());
-        if (safe != null) move(player, target, safe);
-    }
-
-    private static boolean canUseRoom(ServerLevel level,
-            net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate template,
-            BlockPos doorway, BlockPos marker) {
-        BlockPos origin = doorway.subtract(marker);
-        var size = template.getSize();
-        for (BlockPos pos : BlockPos.betweenClosed(origin, origin.offset(size.getX()-1, size.getY()-1, size.getZ()-1))) {
-            // Preserve excavations, structures, and player edits in worlds created by the old version.
-            var state = level.getBlockState(pos);
-            if (!state.is(net.minecraft.world.level.block.Blocks.STONE)
-                    && !state.is(SchizmStoneRegistration.SCHIZM_STONE)) {
-                return false;
-            }
-        }
-        return true;
+        for(BlockPos p:BlockPos.betweenClosed(origin,origin.offset(size.getX()-1,size.getY()-1,size.getZ()-1)))if(safeTile(target,p))return p.immutable();
+        return null;
     }
 
     public static void teleportSchizmToOverworld(ServerPlayer player, BlockPos touched) {
@@ -181,4 +119,5 @@ public final class SchizmTeleporter {
         player.fallDistance = 0;
     }
 }
+
 

@@ -235,6 +235,7 @@
     { "template": "shamaschizm:room191", "tag": "relic", "weight": 1 },
     { "template": "shamaschizm:room192", "tag": "relic", "weight": 18 },
     { "template": "shamaschizm:room193", "tag": "relic", "weight": 18 },
-    { "template": "shamaschizm:room194", "tag": "relic", "weight": 25 }
+    { "template": "shamaschizm:room194", "tag": "relic", "weight": 25 },
+    { "template": "shamaschizm:room195", "tag": "deep", "weight": 2 }
   ]
 }

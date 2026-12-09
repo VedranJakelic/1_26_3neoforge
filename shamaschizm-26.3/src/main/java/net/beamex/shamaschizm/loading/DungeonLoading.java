@@ -15,18 +15,21 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/** All state and generation stay on the server thread. No off-thread world writes. */
+/** Loading state stays on the server thread while asynchronous generation completes. */
 @EventBusSubscriber(modid=Shamaschizm.MOD_ID)
 public final class DungeonLoading {
     private static final String TAG="ShamaschizmDungeonLoadingRestore";
     private static final Map<UUID,Wait> WAITING=new HashMap<>();
     private static final class Wait {
-        final ServerPlayer player; final UUID token=UUID.randomUUID(); final Runnable work;
+        final ServerPlayer player; final UUID token=UUID.randomUUID(); final java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> work;
+        java.util.concurrent.CompletableFuture<Void> task;
         Vec3 position; boolean ready,finished; int ticks;
-        Wait(ServerPlayer p,Runnable r){player=p;work=r;position=p.position();}
+        Wait(ServerPlayer p,java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> r){player=p;work=r;position=p.position();}
     }
+    public static UUID session(ServerPlayer p){Wait w=WAITING.get(p.getUUID());return w==null?null:w.token;}
     public static boolean active(ServerPlayer p){return WAITING.containsKey(p.getUUID());}
-    public static void begin(ServerPlayer p,Runnable work){
+    public static void begin(ServerPlayer p,Runnable work){beginAsync(p,()->{work.run();return java.util.concurrent.CompletableFuture.completedFuture(null);});}
+    public static void beginAsync(ServerPlayer p,java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> work){
         if(active(p))return;
         int flags=(p.isInvisible()?1:0)|(p.isPermanentlyInvulnerable()?2:0)|(p.noPhysics?4:0)|(p.isNoGravity()?8:0);
         p.getPersistentData().putInt(TAG,flags);
@@ -54,12 +57,17 @@ public final class DungeonLoading {
     @SubscribeEvent public static void tick(ServerTickEvent.Post e){
         for(Wait w:new ArrayList<>(WAITING.values())){
             if(w.player.isRemoved()||!w.player.isAlive()){end(w);continue;}
-            if(++w.ticks>200){end(w);continue;}
+            if(++w.ticks>(w.task!=null&&!w.finished?12000:200)){end(w);continue;}
             if(!w.ready||w.finished)continue;
-            w.finished=true; // Never run the same job twice, including failure paths.
-            try {w.work.run();}
-            catch(RuntimeException ex){Shamaschizm.LOGGER.error("Dungeon generation failed during loading",ex);}
-            finally {w.position=w.player.position();w.ticks=0;send(w,1);}
+            try {
+                if(w.task==null)w.task=w.work.get();
+                if(!w.task.isDone())continue;
+                w.task.join();
+            } catch(RuntimeException ex){
+                Shamaschizm.LOGGER.error("Dungeon generation failed during loading",ex);
+                w.player.sendOverlayMessage(net.minecraft.network.chat.Component.literal("Dungeon generation failed; check the server log."));
+            }
+            w.finished=true;w.position=w.player.position();w.ticks=0;send(w,1);
             break; // At most one new dungeon per server tick.
         }
     }

@@ -20,31 +20,9 @@ public final class GlisteningSpawning {
         return l.noCollision(one,box)&&!l.containsAnyLiquid(box);
     }
     private static boolean unseen(ServerLevel l,Vec3 p,double range){return l.players().stream().noneMatch(player->player.isAlive()&&!player.isSpectator()&&player.distanceToSqr(p)<range*range);}
-    @SubscribeEvent public static void tick(LevelTickEvent.Post event){
-        if(!(event.getLevel() instanceof ServerLevel l)||!l.dimension().equals(Schizm.KEY)||l.getGameTime()%1200!=0)return;
-        if(net.beamex.shamaschizm.stylite.arena.Arena1Activity.exclusive(l))return;
-        var data=GlisteningDungeons.get(l);List<GlisteningOne> traders=new ArrayList<>();
-        for(var e:l.getAllEntities())if(e instanceof GlisteningOne one&&one.isAlive())traders.add(one);
-        for(var player:l.players()){
-            if(!player.isAlive()||player.isSpectator()||player.getY()>=140)continue;
-            if(safe(l,player.blockPosition(),null))data.observe(l,player.blockPosition());
-            if(traders.size()>=3||!l.getGameRules().get(GameRules.SPAWN_MOBS)||l.getRandom().nextFloat()>=.2F)continue;
-            BlockPos home=data.home(l,player.blockPosition());
-            if(GlisteningMemory.get(l).occupied(l,home))continue;
-            if(traders.stream().anyMatch(t->home.equals(t.dungeon())||t.distanceToSqr(player)<192*192))continue;
-            for(int attempt=0;attempt<24;attempt++){
-                double angle=l.getRandom().nextDouble()*Math.PI*2,radius=24+l.getRandom().nextInt(25);
-                BlockPos column=player.blockPosition().offset((int)(Math.cos(angle)*radius),8,(int)(Math.sin(angle)*radius));
-                if(!l.hasChunkAt(column))continue;
-                for(int dy=0;dy<17;dy++){
-                    BlockPos p=column.below(dy);if(!safe(l,p,null)||!unseen(l,Vec3.atBottomCenterOf(p),20))continue;
-                    var one=GlisteningRegistration.TYPE.create(l,EntitySpawnReason.NATURAL);if(one==null)return;
-                    one.snapTo(p.getX()+.5,p.getY(),p.getZ()+.5,l.getRandom().nextFloat()*360,0);
-                    one.bindDungeon(home);data.observe(l,p);
-                    if(l.addFreshEntity(one)){one.updateTicket();traders.add(one);}return;
-                }
-            }
-        }
+    // Natural Glistening One spawning is disabled. Existing traders retain
+    // their relocation, trading and shared gift data.
+    @SubscribeEvent public static void tick(LevelTickEvent.Post event) {
     }
     static boolean relocate(ServerLevel l,GlisteningOne one){
         if(!l.dimension().equals(Schizm.KEY))return false;

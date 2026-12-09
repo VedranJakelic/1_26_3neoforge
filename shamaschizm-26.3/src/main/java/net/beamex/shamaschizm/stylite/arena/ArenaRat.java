@@ -26,7 +26,7 @@ public final class ArenaRat extends Rat {
  public void lift(ArenaSpell spell,int index){tornado=spell;tornadoIndex=index;scatterTicks=0;scatteredVelocity=Vec3.ZERO;}
  private UUID boss;private double cx,cz,lane=19,vertical;private int stuck;private double tunnelX,tunnelZ;private boolean entered;
  public ArenaRat(EntityType<? extends ArenaRat> type,Level level){super(type,level);setNoAi(true);}
- public void configure(Stylite owner,int index,Vec3 innerMouth){tunnelX=innerMouth.x;tunnelZ=innerMouth.z;boss=owner.getUUID();cx=owner.getX();cz=owner.getZ();lane=17.5+(index%7)*.65;}
+ public void configure(Stylite owner,int index,Vec3 innerMouth){tunnelX=innerMouth.x;tunnelZ=innerMouth.z;boss=owner.getUUID();cx=owner.arenaOrigin().x;cz=owner.arenaOrigin().z;lane=17.5+(index%7)*.65;}
  protected void registerGoals(){}
  protected void pushEntities(){} // players' own movement collides with these; no quadratic swarm crowd scan
  public boolean canBeCollidedWith(Entity other){return isAlive()&&other instanceof Player;}

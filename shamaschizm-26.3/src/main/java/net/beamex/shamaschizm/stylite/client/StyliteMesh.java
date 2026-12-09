@@ -3,7 +3,7 @@ import java.io.*;
 import java.util.zip.GZIPInputStream;
 import net.beamex.shamaschizm.stylite.Stylite;
 import net.minecraft.world.phys.Vec3;
-/** Exported authored curves sampled at 60 Hz. No replacement procedural poses. */
+/** Authored poses plus a movement-driven backward gait and casting gestures. */
 public final class StyliteMesh {
     public static final StyliteMesh INSTANCE=new StyliteMesh();
     final float[][] vertices;
@@ -27,6 +27,14 @@ public final class StyliteMesh {
     float[] pose(Stylite e,float partial){
         float[] p=sample(e.animation(),e.animationTime(partial));float b=e.blend(partial);
         if(e.animation()!=0&&b<1){float[] old=sample(e.previousAnimation(),e.previousTime());for(int k=0;k<stride;k++)p[k]=old[k]+(p[k]-old[k])*b;}
+        float walk=e.walkWeight(partial),cycle=e.walkCycle(partial);
+        if(walk>.001F&&e.animation()==1){
+            // Opposing hip swings and delayed knee flexion form a short, cautious backward step.
+            leg(p,1,0,-4,cycle,walk);leg(p,32,33,4,cycle+(float)Math.PI,walk);
+            float bob=(float)(.018*(1-Math.cos(cycle*2))*walk);
+            for(int c=0;c<vertices.length;c++)p[c*12+7]+=bob;
+            for(int a=0;a<=anchors;a++)p[vertices.length*12+a*3+1]+=bob;
+        }
         float t=e.throwTime(partial);
         if(t>=0&&t<1.6F){float w=Math.min(Math.min(t/.18F,(1.6F-t)/.18F),1);w=w*w*(3-2*w);float[] attack=sample(3,t);
             // Move the throw from its authored shoulder frame into the current shoulder frame.
@@ -56,7 +64,27 @@ public final class StyliteMesh {
                 }
             }
         }
+        if(e.beckoning()&&aim>0){
+            // Two slow curls of the forearm draw the wind toward him without rotating the torso.
+            float curl=(float)(.32+.25*Math.sin(e.tickCount*.24))*aim;
+            var elbow=matrix(p,14).transformPosition(new org.joml.Vector3f(9,41,3));
+            var m=new org.joml.Matrix4f().translation(elbow).rotateX(-curl).translate(-elbow.x,-elbow.y,-elbow.z);
+            transform(p,m,new int[]{14,15,19,20,21,22,23});
+        }
         return p;
+    }
+    private static void transform(float[] p,org.joml.Matrix4f transform,int[] cubes){
+        for(int cube:cubes){var m=new org.joml.Matrix4f(transform).mul(matrix(p,cube));for(int row=0;row<3;row++)for(int col=0;col<4;col++)p[cube*12+row*4+col]=m.get(col,row);}
+    }
+    private static void leg(float[] p,int thigh,int shin,float x,float phase,float weight){
+        var hip=matrix(p,thigh).transformPosition(new org.joml.Vector3f(x,32,-1));
+        float swing=(float)Math.sin(phase)*.22F*weight;
+        var rotation=new org.joml.Matrix4f().translation(hip).rotateX(swing).translate(-hip.x,-hip.y,-hip.z);
+        transform(p,rotation,new int[]{thigh,shin});
+        var knee=matrix(p,thigh).transformPosition(new org.joml.Vector3f(x,19,-1));
+        float bend=(float)Math.max(0,Math.cos(phase))*.30F*weight;
+        rotation.identity().translation(knee).rotateX(-bend).translate(-knee.x,-knee.y,-knee.z);
+        transform(p,rotation,new int[]{shin});
     }
     private static org.joml.Matrix4f matrix(float[] p,int cube){
         var m=new org.joml.Matrix4f();int off=cube*12;
