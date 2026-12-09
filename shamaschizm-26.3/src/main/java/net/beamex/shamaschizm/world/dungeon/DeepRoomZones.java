@@ -60,6 +60,12 @@ public final class DeepRoomZones extends SavedData {
     public static boolean bugHabitat(Level level, BlockPos pos) {
         return small(level, pos) || contains(level, pos);
     }
+    /** Exact legacy room volumes in original placement order; never inferred from height. */
+    public List<BoundingBox> nearbyRoomBounds(BlockPos pos) {
+        return rooms.stream().map(Zone::box).filter(b -> pos.getX() >= b.minX()-160 && pos.getX() <= b.maxX()+160
+                && pos.getZ() >= b.minZ()-160 && pos.getZ() <= b.maxZ()+160)
+                .map(b -> new BoundingBox(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ())).toList();
+    }
     private boolean deep(BlockPos pos) {
         for (Zone zone : chunks.getOrDefault(key(pos.getX() >> 4, pos.getZ() >> 4), List.of()))
             if (zone.box().isInside(pos)) return zone.deep();

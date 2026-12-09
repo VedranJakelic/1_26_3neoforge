@@ -79,7 +79,7 @@ public final class SchizmDungeonGenerator {
     public static final int MAX_LOOP_CANDIDATES = 64;
     public static final int MAX_LOOP_CANDIDATES_PER_PAIR = 3;
     public static final int MAX_LOOP_SELECTION_NODES = 20_000;
-    public static final int MAX_ROOM_WIDTH = 128;
+    public static final int MAX_ROOM_WIDTH = 64;
     public static final int MAX_ROOM_HEIGHT = 128;
     private static final String GRAND_ROOM_TAG = "grand";
     private static final float GRAND_RIDER_CHANCE = 0.15F;
@@ -578,6 +578,7 @@ public final class SchizmDungeonGenerator {
     }
 
     private static void finishRooms(ServerLevel level,List<Placed> selected,List<Placed> layout,Random random,boolean initial){
+        for (Placed room : selected) net.beamex.shamaschizm.world.atmosphere.SchizmRooms.record(level,room.box,layout.indexOf(room));
         // Structure placement deliberately skips onPlace and neighbor updates. Correct
         // every generated portal component explicitly without waking redstone.
         orientGeneratedPortals(level, selected);
