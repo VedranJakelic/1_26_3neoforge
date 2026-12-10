@@ -79,7 +79,7 @@ public final class SchizmDungeonGenerator {
     public static final int MAX_LOOP_CANDIDATES = 64;
     public static final int MAX_LOOP_CANDIDATES_PER_PAIR = 3;
     public static final int MAX_LOOP_SELECTION_NODES = 20_000;
-    public static final int MAX_ROOM_WIDTH = 64;
+    public static final int MAX_ROOM_WIDTH = 128;
     public static final int MAX_ROOM_HEIGHT = 128;
     private static final String GRAND_ROOM_TAG = "grand";
     private static final float GRAND_RIDER_CHANCE = 0.15F;
@@ -224,7 +224,7 @@ public final class SchizmDungeonGenerator {
         if (size.getX() < 3 || size.getZ() < 3 || size.getY() < 3
                 || size.getX() > MAX_ROOM_WIDTH || size.getZ() > MAX_ROOM_WIDTH
                 || size.getY() > MAX_ROOM_HEIGHT) {
-            throw new IllegalArgumentException(name + ": expected dimensions 3..64 x 3..128 x 3..64");
+            throw new IllegalArgumentException(name + ": expected dimensions 3..128 x 3..128 x 3..128");
         }
         var green = template.filterBlocks(BlockPos.ZERO, settings(Rotation.NONE), Blocks.WOOL.green());
         var red = template.filterBlocks(BlockPos.ZERO, settings(Rotation.NONE), Blocks.WOOL.red());
@@ -1987,3 +1987,4 @@ public final class SchizmDungeonGenerator {
         }
     }
 }
+

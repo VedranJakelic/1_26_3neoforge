@@ -54,7 +54,7 @@ public final class ArenaSpell extends Entity {
    if(age>=ArenaSpellMath.LIGHTNING_TICKS){
     // Real lightning at the exact marked location, including indoors.
     var bolt=EntityTypes.LIGHTNING_BOLT.create(l,EntitySpawnReason.TRIGGERED);
-    if(bolt!=null){bolt.setPos(position());l.addFreshEntity(bolt);}discard();return;
+    if(bolt!=null){bolt.setPos(position());bolt.addTag("shamaschizm_stylite_lightning");l.addFreshEntity(bolt);}discard();return;
    }
   }else{
    if(age>=ArenaSpellMath.TORNADO_TICKS){for(ArenaRat rat:carried)if(rat.isAlive())rat.scatter(this);carried.clear();discard();return;}
@@ -98,3 +98,4 @@ public final class ArenaSpell extends Entity {
  protected void addAdditionalSaveData(ValueOutput out){}
  protected void readAdditionalSaveData(ValueInput in){discard();}
 }
+
