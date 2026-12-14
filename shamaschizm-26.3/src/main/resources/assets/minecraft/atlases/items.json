@@ -1,0 +1,9 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:mob_effect/darkness",
+      "sprite": "shamaschizm:item/darkness_emblem"
+    }
+  ]
+}

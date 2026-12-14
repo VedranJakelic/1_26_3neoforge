@@ -36,6 +36,6 @@ public final class VindicationRegistration {
   });
   e.register(Registries.BLOCK,h->{var id=Shamaschizm.id("vindication_soul_fire");SOUL_FIRE=new VindicationSoulFire(BlockBehaviour.Properties.ofFullCopy(Blocks.SOUL_FIRE).setId(ResourceKey.create(Registries.BLOCK,id)));h.register(id,SOUL_FIRE);});
  }
- @SubscribeEvent public static void attributes(EntityAttributeCreationEvent e){e.put(BOSS,Mob.createMobAttributes().add(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH,33).add(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE,1).build());}
+ @SubscribeEvent public static void attributes(EntityAttributeCreationEvent e){e.put(BOSS,Mob.createMobAttributes().add(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH,66).add(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE,1).build());}
  @SubscribeEvent public static void tab(net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent e){if(e.getTabKey().identifier().toString().equals("minecraft:combat"))e.accept(SPEAR);}
 }

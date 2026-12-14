@@ -1,0 +1,21 @@
+{
+  "display": {
+    "title": "New depth record reached",
+    "description": "Delve deeper into the Schizm than ever before - consider if it is truly worth it",
+    "icon": {
+      "id": "minecraft:paper",
+      "components": {
+        "minecraft:item_model": "shamaschizm:darkness_emblem"
+      }
+    },
+    "show_toast": false,
+    "announce_to_chat": false,
+    "frame": "task"
+  },
+  "criteria": {
+    "reached": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "parent": "shamaschizm:schizm/rift_of_legend"
+}

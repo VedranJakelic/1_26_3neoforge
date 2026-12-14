@@ -1,0 +1,21 @@
+{
+  "display": {
+    "title": "The rift of legend",
+    "description": "Enter the Schizm for the first time",
+    "icon": {
+      "id": "minecraft:paper",
+      "components": {
+        "minecraft:item_model": "shamaschizm:darkness_emblem"
+      }
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "frame": "task",
+    "background": "minecraft:gui/advancements/backgrounds/stone"
+  },
+  "criteria": {
+    "reached": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}
