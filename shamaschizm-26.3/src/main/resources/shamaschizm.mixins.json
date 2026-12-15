@@ -41,7 +41,9 @@
     "EclipseSpawnLightMixin",
     "MimicChestOpenMixin",
     "MimicChestStateMixin",
-    "StyliteLightningDamageMixin"
+    "StyliteLightningDamageMixin",
+    "ProvidenceGlideMixin",
+    "ProvidenceLaunchMixin"
   ],
   "injectors": {
     "defaultRequire": 1
@@ -76,6 +78,8 @@
     "EclipseMusicMixin",
     "EclipseAstralClientMixin",
     "SchizmBiomeNameMixin",
-    "SchizmFogMixin"
+    "SchizmFogMixin",
+    "ProvidenceWingsMixin",
+    "BloodSplashMixin"
   ]
 }

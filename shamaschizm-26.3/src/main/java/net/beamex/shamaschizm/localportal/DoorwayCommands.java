@@ -20,6 +20,7 @@ public final class DoorwayCommands {
                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .executes(c -> help(c.getSource()))
                 .then(Commands.literal("help").executes(c -> help(c.getSource())))
+                .then(Commands.literal("nearby").executes(c -> nearby(c.getSource())))
                 .then(Commands.literal("list").executes(c -> list(c.getSource())))
                 .then(Commands.literal("light").then(Commands.argument("name", StringArgumentType.word())
                         .executes(c -> inSchizm(c.getSource()) ? message(c.getSource(), PortalLight.describe(
@@ -60,7 +61,7 @@ public final class DoorwayCommands {
                 + "Position snaps to the containing block: X/Z centre, Y bottom. Facing points toward the approach room.\n"
                 + "/schizmportal link <first> <second> - Link equal-sized doorways, initially disabled.\n"
                 + "/schizmportal enable <name> <true|false> - Change both ends.\n"
-                + "/schizmportal list | remove <name>\n"
+                + "/schizmportal nearby | list | remove <name>\n"
                 + "/schizmportal light <name> - Inspect light sent through this end.\n"
                 + "Outlines: amber = disabled/unlinked; cyan = active. Allow a few seconds for the terrain view to load. Clear both openings before testing.");
     }
@@ -82,7 +83,7 @@ public final class DoorwayCommands {
         }
         if (p.y < s.getLevel().getMinY() || p.y + h > s.getLevel().getMaxY()) return error(s, "Doorway exceeds the world's height limits.");
         var data = DoorwayData.get(s.getLevel());
-        if (data.get(name) == null && data.all().size() >= Doorway.MAX_DOORWAYS) return error(s, "Prototype limit: 128 doorways.");
+        
         data.unlink(name); data.put(next);
         return message(s, "Saved doorway " + name + " at " + next.origin() + ". It is disabled and unlinked.");
     }
@@ -115,6 +116,22 @@ public final class DoorwayCommands {
         var data = DoorwayData.get(s.getLevel()); String name = StringArgumentType.getString(c, "name");
         if (data.get(name) == null) return error(s, "Unknown doorway.");
         data.remove(name); return message(s, "Removed " + name + " and unlinked its partner.");
+    }
+
+    private static int nearby(CommandSourceStack s) {
+        if (!inSchizm(s)) return 0;
+        var data = DoorwayData.get(s.getLevel());
+        var pos = s.getPosition();
+        var nearby = data.all().stream().filter(d -> d.origin().distanceToSqr(pos) < 48 * 48)
+                .sorted(java.util.Comparator.comparingDouble(d -> d.origin().distanceToSqr(pos))).toList();
+        message(s, "Saved endpoints in Schizm: " + data.all().size() + ". Within 48 blocks: " + nearby.size());
+        for (var d : nearby.stream().limit(8).toList()) {
+            var target = data.get(d.target());
+            String state = target == null || !target.target().equals(d.name()) ? "unlinked"
+                    : d.enabled() && target.enabled() ? "active" : "disabled";
+            message(s, d.name() + " at " + d.origin() + " facing " + d.facing() + " " + state + " -> " + d.target());
+        }
+        return nearby.size();
     }
 
     private static int list(CommandSourceStack s) {

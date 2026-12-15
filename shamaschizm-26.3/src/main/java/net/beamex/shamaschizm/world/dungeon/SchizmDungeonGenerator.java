@@ -1539,7 +1539,7 @@ public final class SchizmDungeonGenerator {
      */
     private static void generateColouredMarkers(ServerLevel level, List<Placed> layout, Random random, List<Placed> selected) {
         DoorwayData doorways = DoorwayData.get(level);
-        int availableSlots = Math.max(0, Doorway.MAX_DOORWAYS - doorways.all().size());
+        // The metadata packet limit applies to a single view, not the saved dimension.
         List<GeneratedPortal> available = new ArrayList<>();
         List<PortalPair> pairs = new ArrayList<>();
         int created = 0;
@@ -1602,10 +1602,6 @@ public final class SchizmDungeonGenerator {
                 if (!ownsPosition(layout, room, lime)
                         || !level.getBlockState(lime).is(Blocks.WOOL.lime())) {
                     Shamaschizm.LOGGER.warn("Local doorway at {} lost its lime facing marker to an older room", pos);
-                    continue;
-                }
-                if (created >= availableSlots) {
-                    Shamaschizm.LOGGER.warn("Local doorway limit reached; skipped marker at {}", pos);
                     continue;
                 }
                 if (!level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()) {
@@ -1987,4 +1983,3 @@ public final class SchizmDungeonGenerator {
         }
     }
 }
-

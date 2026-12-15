@@ -5,6 +5,8 @@ uniform sampler2D RitualSampler;
 uniform sampler2D HomunculusRitualSampler;
 uniform sampler2D HomunculusSealsSampler;
 uniform sampler2D GloriaRitualSampler;
+uniform sampler2D AscensioSampler;
+uniform sampler2D AscensioVerseSampler;
 layout(std140) uniform FractalConfig { vec4 Fractal; };
 layout(std140) uniform FractalEyes { vec4 Eyes; };
 layout(std140) uniform TripVision { vec4 Vision; };
@@ -137,6 +139,61 @@ vec3 revealGloriaDrawing(vec3 background, vec2 center, vec2 aspect, float age, f
     vec3 ink=mix((.5+.5*cos(vec3(0,2.0944,4.1888)+phase))*max(art.r,max(art.g,art.b)),art.rgb,readable);
     return mix(background,ink,clamp(art.a*nonBlack*inside*emergence,0.0,1.0));
 }
+// The same sky-plane coordinates drive the pupil, the inscription and the diagram.
+// Unroll two turns from each polar angle. The first winds out of the pupil,
+// the second follows the rim. Each letter trails the head by its fixed strip U.
+vec3 ascensio(vec3 field,vec2 center,vec2 aspect,float age,float phase,float opacity) {
+    if(age<=5.0) return field;
+    vec2 p=(visionCoord-center)*aspect;
+    float r=length(p);
+    if(r>.5) return field;
+    vec3 base=field;
+    float progress=clamp((age-5.0)/14.0,0.0,1.0);
+    float head=2.0*(progress+.085*sin(6.2831853*progress-3.14159265));
+    float settled=smoothstep(15.0,19.0,age);
+    float angle=fract(atan(-p.x,p.y+1e-8)/6.2831853);
+    float ink=0.0;
+    float veil=0.0;
+    for(int i=0;i<2;++i){
+        float path=angle+float(i);
+        float u=head-path;
+        if(u<0.0 || u>1.0) continue;
+        float s=min(path,1.0);
+        float scale=s*(1.55-.10*s-.45*s*s);
+        float radius=.444*scale+.014*sin(18.84956*path-6.0*age)*sin(3.14159*s)*(1.0-settled);
+        float h=.066*max(.025,scale);
+        float v=.5-(r-radius)/h;
+        if(v<0.0 || v>1.0) continue;
+        float f=smoothstep(0.0,.13,path);
+        float letters=texture(AscensioVerseSampler,vec2(u,v)).r;
+        ink=max(ink,smoothstep(.04,.75,letters)*f);
+        veil=max(veil,(1.0-smoothstep(.23,.5,abs(v-.5)))*f*
+                 mix(smoothstep(0.0,.035,min(u,1.0-u)),1.0,settled));
+    }
+    vec3 script=mix(.66+.34*cos(vec3(0,2.0944,4.1888)+phase),vec3(1.0,.97,.88),.48+.52*settled);
+    field=mix(field*(1.0-.82*veil),script,ink);
+    if(age>20.0) {
+        float t=clamp((age-20.0)/10.0,0.0,1.0);
+        // Keep the entire supplied drawing in its native aspect. Exclude only transparent margins.
+        vec2 span=vec2(1222,1520)/vec2(1587,1797);
+        vec2 origin=vec2(793,1022)/vec2(1587,1797);
+        vec2 size=vec2(1222.0/1520.0,1.0)*.700*mix(.018,1.0,smoothstep(.0,1.0,t));
+        vec2 uv=p*vec2(1,-1)/size+.5;
+        float show=smoothstep(0.0,.30,t);
+        field*=1.0-.86*show*(1.0-smoothstep(.345,.418,r));
+        if(all(greaterThanEqual(uv,vec2(0))) && all(lessThanEqual(uv,vec2(1)))) {
+            // Integrate narrow strokes over the pixel footprint while the diagram grows.
+            vec2 at=origin+(uv-.5)*span;
+            vec2 d=min(.003*vec2(1),.24*span/(size*float(textureSize(InSampler,0).y)));
+            vec4 art=.25*(texture(AscensioSampler,at+d)+texture(AscensioSampler,at-d)
+                         +texture(AscensioSampler,at+vec2(d.x,-d.y))+texture(AscensioSampler,at+vec2(-d.x,d.y)));
+            vec3 tint=mix(script,vec3(1),smoothstep(.0,.7,t));
+            field=mix(field,art.rgb*tint,(1.0-pow(1.0-art.a,1.35))*show);
+        }
+    }
+    return mix(base,field,opacity);
+}
+
 vec3 renderPattern(vec2 patternCenter, float pin, float visionAge, float visionOpacity) {
     float t=Fractal.x, strength=Fractal.y;
     vec2 size=vec2(textureSize(InSampler,0));
@@ -147,9 +204,10 @@ vec3 renderPattern(vec2 patternCenter, float pin, float visionAge, float visionO
     vec2 visionP=(visionCoord-center)*aspect*2.0;
     float opening=smoothstep(0.0,4.0,visionAge)*visionOpacity;
     float morph=smoothstep(9.0,16.0,visionAge);
-    bool gloria=Eyes.z>1.5;
-    bool homunculus=Eyes.z>.5&&!gloria;
-    float rise=gloria?smoothstep(18.0,24.0,visionAge):
+    bool fourth=Eyes.z>2.5;
+    bool gloria=Eyes.z>1.5&&!fourth;
+    bool homunculus=Eyes.z>.5&&Eyes.z<1.5;
+    float rise=fourth?smoothstep(20.0,26.0,visionAge):gloria?smoothstep(18.0,24.0,visionAge):
             (homunculus?smoothstep(23.0,35.0,visionAge):smoothstep(16.0,23.0,visionAge));
     float reveal=smoothstep(23.0,40.0,visionAge);
     vec2 ce=visionP/.65;
@@ -237,9 +295,11 @@ vec3 renderPattern(vec2 patternCenter, float pin, float visionAge, float visionO
     float centralRim=exp(-pow((abs(ce.y)-eyeHeight)/.04,2.0))*(1.0-smoothstep(.94,1.03,abs(ce.x)));
     float irisRadius=length(ce);
     float irisShade=(1.0-smoothstep(.27,.32,irisRadius))*.45+(1.0-smoothstep(.10,.14,irisRadius))*.50;
-    pattern*=1.0-clamp((centralRim*.55+centralAperture*irisShade*(1.0-(gloria?smoothstep(9.0,18.0,visionAge):(homunculus?rise:morph))))*opening*(1.0-rise),0.0,.95);
+    pattern*=1.0-clamp((centralRim*.55+centralAperture*irisShade*(1.0-(gloria?smoothstep(9.0,18.0,visionAge):((homunculus||fourth)?rise:morph))))*opening*(1.0-rise),0.0,.95);
     if(visionOpacity>0.0) {
-    if (!homunculus && !gloria) {
+    if (fourth) {
+        pattern=ascensio(pattern,center,aspect,visionAge,phase,visionOpacity);
+    } else if (!homunculus && !gloria) {
     // Match the rising seal exactly to its position in the final complete image.
     vec2 imageSize=vec2(929.0/780.0,1.0)*.80;
     vec2 imageCenter=center-vec2(0,.05);

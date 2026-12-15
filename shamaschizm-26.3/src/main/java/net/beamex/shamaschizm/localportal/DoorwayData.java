@@ -34,10 +34,14 @@ public final class DoorwayData extends SavedData {
         // Run after SavedData decoding so the migration's dirty flag survives loading.
         if (moved) changed();
     }
-    public List<Doorway> all() { return List.copyOf(entries.values()); }
+    private List<Doorway> snapshot;
+    public List<Doorway> all() {
+        if (snapshot == null) snapshot = List.copyOf(entries.values());
+        return snapshot;
+    }
     public Doorway get(String name) { return entries.get(name); }
     public long revision() { return revision; }
-    private void changed() { revision++; setDirty(); }
+    private void changed() { snapshot = null; revision++; setDirty(); }
 
     public void put(Doorway doorway) { entries.put(doorway.name(), doorway.blockAligned()); changed(); }
 

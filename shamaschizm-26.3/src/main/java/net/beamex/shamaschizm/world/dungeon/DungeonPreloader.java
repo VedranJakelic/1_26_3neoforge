@@ -87,7 +87,7 @@ public final class DungeonPreloader extends SavedData {
         Object resources=level.getServer().getResourceManager();
         if(resourceIdentity!=resources||settingsDeep!=settings.deepRooms()||settingsRelics!=settings.allRelics()){
             resourceIdentity=resources;settingsDeep=settings.deepRooms();settingsRelics=settings.allRelics();
-            currentSignature=SchizmDungeonGenerator.fingerprint(level)+":"+settingsDeep+":"+settingsRelics+":room-labels-v1";
+            currentSignature=SchizmDungeonGenerator.fingerprint(level)+":"+settingsDeep+":"+settingsRelics+":room-labels-v1:portal-storage-v2";
             if(doorway!=null&&!currentSignature.equals(signature))retire(level);
         }
         if(failures>=3){failWaiting(new IllegalStateException("Three bounded dungeon plans failed; reload the world after checking the room templates."));return;}
@@ -178,4 +178,3 @@ public final class DungeonPreloader extends SavedData {
         LIVE.clear();SchizmDungeonGenerator.invalidateCaches();
     }
 }
-

@@ -1,6 +1,5 @@
 package net.beamex.shamaschizm.thirdeye;
 
-import com.mojang.serialization.MapCodec;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -84,6 +83,10 @@ public final class ThirdEyeBlock extends BaseEntityBlock {
 
     private void activate(BlockState state, ServerLevel level, BlockPos pos,
                           List<ServerPlayer> targets) {
+        if (net.beamex.shamaschizm.providence.FourthRitual.holdsEye(level,pos)) {
+            ritualStage(level,pos,2);
+            return;
+        }
         if (state.getValue(STAGE) != 0) return;
 
         if (level.getBlockEntity(pos) instanceof ThirdEyeBlockEntity eye) {
@@ -100,8 +103,25 @@ public final class ThirdEyeBlock extends BaseEntityBlock {
         }
     }
 
+    public void ritualStage(ServerLevel level, BlockPos pos, int stage) {
+        var state=level.getBlockState(pos);
+        if (!state.is(this)) return;
+        if (state.getValue(STAGE)==stage && stage==2) return;
+        if (level.getBlockEntity(pos) instanceof ThirdEyeBlockEntity eye) eye.setPendingPlayers(List.of());
+        if (state.getValue(STAGE)!=stage) {
+            level.setBlock(pos,state.setValue(STAGE,stage),Block.UPDATE_ALL);
+            // A saved tick releases the eye even if its chunk was absent when the rite ended.
+            if (stage!=0) level.scheduleTick(pos,this,OPENING_TICKS);
+        }
+    }
+
     @Override
     protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        if (net.beamex.shamaschizm.providence.FourthRitual.holdsEye(level,pos)) {
+            ritualStage(level,pos,2);
+            level.scheduleTick(pos,this,OPEN_TICKS);
+            return;
+        }
         int stage = state.getValue(STAGE);
         if (stage == 1) {
             level.setBlock(pos, state.setValue(STAGE, 2), Block.UPDATE_ALL);

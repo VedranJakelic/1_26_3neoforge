@@ -1,0 +1,13 @@
+{
+  "display": {
+    "title": "GRIFFIIIIIIITHHH!!!",
+    "description": "Take flight with the wings of the eclipse.",
+    "icon": {"id": "minecraft:elytra"},
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true,
+    "background": "minecraft:gui/advancements/backgrounds/stone"
+  },
+  "criteria": {"reached": {"trigger": "minecraft:impossible"}}
+}

@@ -59,7 +59,8 @@ public final class WisdomLens {
     }
     public static float soundGain(){
         var mc=Minecraft.getInstance();
-        return world==mc.level&&player==mc.player&&valid(mc)?EXPOSURE.soundGain():1;
+        return (world==mc.level&&player==mc.player&&valid(mc)?EXPOSURE.soundGain():1)
+            * net.beamex.shamaschizm.providence.ProvidenceClient.gain();
     }
     public static void render(RenderTarget output, GraphicsResourceAllocator allocator) {
         var mc=Minecraft.getInstance();long now=System.nanoTime();
@@ -70,6 +71,8 @@ public final class WisdomLens {
             float wanted=now-received<350_000_000L?targetStrength:0;
             strength+=(wanted-strength)*(1-(float)Math.exp(-dt*12));
         }
+        float sphere=net.beamex.shamaschizm.providence.ProvidenceClient.distortion();
+        if(sphere>.002F)pass(mc,"providence",sphere,output,allocator);
         float lens=EXPOSURE.lensStrength(strength);
         if(lens>=.002F)pass(mc,"wisdom_lens",lens,output,allocator);
         float acid=EXPOSURE.visual(proximity);

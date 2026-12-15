@@ -27,6 +27,10 @@ public abstract class EclipseSkyMixin {
         double time=level.getOverworldClockTime()+partial;var p=camera.position();
         var sky=EclipseOrbit.sky(time,p.x,p.y,p.z);
         double dark=EclipseOrbit.darkness(time,p.x,p.y,p.z);
+        // Weather normally multiplies both celestial sprites by zero in a thunderstorm.
+        if (EclipseOrbit.nearest(level.getOverworldClockTime()).active(level.getOverworldClockTime())
+                && (dark>0 || EclipseOrbit.active(level.getOverworldClockTime(),p.x,p.z)))
+            state.rainBrightness=1F;
         state.sunAngle=(float)EclipseOrbit.sunAngle(time);
         state.skyColor=new Vector3f(state.skyColor).mul((float)(1-.94*dark));
         // Leave vanilla star visibility alone: an eclipse never forces daytime stars on.

@@ -18,7 +18,7 @@ public final class TripVisionClient {
     public static Vec3 skyUp(){return skyUp;}
     public static float skyScale(){return skyScale;}
     private static Vec3 lastProjection=new Vec3(.5,.5,1);
-    private static int ritual; // 0: original ritual; 1: Homo Nucleus; 2: Gloria. Stable until the next revelation.
+    private static int ritual; // 0: original ritual; 1: Homo Nucleus; 2: Gloria; 3: Ascensio. Stable until the next revelation.
     private TripVisionClient(){}
     public static void reset(){state=new TripVisionState();anchor=null;previousLook=null;previousPosition=null;ritual=0;anchorAge=0;lastProjection=new Vec3(.5,.5,1);}
     public static float eyeGain(){return state.eyeGain;}
@@ -26,7 +26,11 @@ public final class TripVisionClient {
     public static float overall(){return state.overall;}
     public static float anchorAge(){return anchorAge;}
     public static int ritual(){return ritual;}
-    public static float age(){return state.age;}
+    public static float age(){
+        if(ritual!=3 || !state.anchored || state.interrupted || state.age>=40F)return state.age;
+        float partial=Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        return Math.max(0F,state.age-(1F-partial)*.05F);
+    }
     public static float opacity(){return state.opacity;}
     public static void tick(){
         if(net.beamex.shamaschizm.astral.AstralClient.active()){reset();return;}
@@ -60,7 +64,7 @@ public final class TripVisionClient {
             skyUp=skyRight.cross(look).normalize();
             float focal=mc.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.projectionMatrix.m11();
             skyScale=1F/Math.max(.05F,Math.abs(focal));
-            ritual=java.util.concurrent.ThreadLocalRandom.current().nextInt(3);
+            ritual=java.util.concurrent.ThreadLocalRandom.current().nextInt(4);
         }
         // Keep the world direction while the apparition fades. Once it is gone,
         // the shader has fully returned to its independent normal-fractal layer.

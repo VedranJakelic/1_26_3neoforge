@@ -17,7 +17,24 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class DoorwayNetwork {
     public static final AtomicReference<List<Doorway>> PENDING = new AtomicReference<>();
     public record State(List<Doorway> doorways) implements CustomPacketPayload {
-        public State { doorways = List.copyOf(doorways); }
+        public State { doorways = boundedView(doorways); }
+
+        // Ordinary and astral views both use State. Never split a reciprocal pair.
+        private static List<Doorway> boundedView(List<Doorway> input) {
+            if (input.size() <= Doorway.MAX_DOORWAYS) return List.copyOf(input);
+            var byName = new java.util.LinkedHashMap<String, Doorway>();
+            for (var d : input) byName.put(d.name(), d);
+            var view = new java.util.LinkedHashMap<String, Doorway>();
+            for (var d : input) {
+                if (view.containsKey(d.name()) || !d.enabled()) continue;
+                var other = byName.get(d.target());
+                if (other == null || !other.enabled() || !other.target().equals(d.name())) continue;
+                if (view.size() + 2 > Doorway.MAX_DOORWAYS) break;
+                view.put(d.name(), d);
+                view.put(other.name(), other);
+            }
+            return List.copyOf(view.values());
+        }
         public static final Type<State> TYPE = new Type<>(Shamaschizm.id("local_doorways"));
         public static final StreamCodec<RegistryFriendlyByteBuf, State> CODEC = new StreamCodec<>() {
             public State decode(RegistryFriendlyByteBuf b) {
